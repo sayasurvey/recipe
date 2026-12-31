@@ -2,9 +2,6 @@ import 'dart:convert';
 
 import 'package:firebase_ai/firebase_ai.dart';
 import 'package:flutter/foundation.dart';
-// 一時デバッグ調査用: HTTP ステータスとエラー詳細 JSON を確認する。
-// ignore: depend_on_referenced_packages
-import 'package:http/http.dart' as http;
 import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 
@@ -187,14 +184,12 @@ class FirebaseRecipeAiService implements RecipeAiService {
       },
     );
 
-    final debugClient = kDebugMode ? _DebugLoggingHttpClient() : null;
     final model = _ai.generativeModel(
       model: extractModelName,
       generationConfig: GenerationConfig(
         responseMimeType: 'application/json',
         responseSchema: schema,
       ),
-      httpClient: debugClient,
       systemInstruction: Content.system(
         'あなたはレシピ本OCRと構造化の専門家です。'
         '添付されたレシピ本の写真から、掲載されているすべてのレシピを漏れなくJSON形式で抽出してください。'
@@ -237,11 +232,7 @@ class FirebaseRecipeAiService implements RecipeAiService {
       rethrow;
     } on FirebaseAIException catch (e) {
       throw RecipeAiFailure(
-        _mapFirebaseAiError(
-          e,
-          fallback: 'レシピの読み取りに失敗しました。',
-          httpDebugDetail: debugClient?.lastErrorDetail,
-        ),
+        _mapFirebaseAiError(e, fallback: 'レシピの読み取りに失敗しました。'),
         code: e.message,
       );
     } catch (e, st) {
@@ -524,18 +515,12 @@ class FirebaseRecipeAiService implements RecipeAiService {
   static String _mapFirebaseAiError(
     FirebaseAIException error, {
     required String fallback,
-    String? httpDebugDetail,
   }) {
     if (kDebugMode) {
       debugPrint('FirebaseAIException: ${error.message}');
     }
-    final detailParts = <String>[
-      if (error.message.trim().isNotEmpty) error.message.trim(),
-      if (httpDebugDetail != null && httpDebugDetail.trim().isNotEmpty)
-        httpDebugDetail.trim(),
-    ];
-    final detail = kDebugMode && detailParts.isNotEmpty
-        ? '\n\n[デバッグ詳細]\n${detailParts.join('\n')}'
+    final detail = kDebugMode && error.message.trim().isNotEmpty
+        ? '\n\n[デバッグ詳細]\n${error.message.trim()}'
         : '';
     final msg = error.message.toLowerCase();
     if (msg.contains('quota') || msg.contains('resource_exhausted')) {
@@ -563,59 +548,5 @@ class FirebaseRecipeAiService implements RecipeAiService {
       return value;
     }
     return value.substring(0, maxLength);
-  }
-}
-
-/// デバッグ時に Firebase AI の HTTP ステータスとエラー JSON 本文を記録するクライアント。
-///
-/// API キーやトークン値などの機密情報はログに出力しない。
-class _DebugLoggingHttpClient extends http.BaseClient {
-  _DebugLoggingHttpClient() : _inner = http.Client();
-
-  final http.Client _inner;
-  String? lastErrorDetail;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    final sanitizedUrl = request.url.replace(queryParameters: const {});
-    final hasAppCheck = request.headers.keys.any(
-      (k) => k.toLowerCase() == 'x-firebase-appcheck',
-    );
-    final hasAuth = request.headers.keys.any(
-      (k) => k.toLowerCase() == 'authorization',
-    );
-    final hasApiKey = request.headers.keys.any(
-      (k) => k.toLowerCase() == 'x-goog-api-key',
-    );
-    debugPrint(
-      '[AI-HTTP] ${request.method} $sanitizedUrl '
-      '(appCheck=$hasAppCheck, auth=$hasAuth, apiKey=$hasApiKey)',
-    );
-
-    final response = await _inner.send(request);
-    final bytes = await response.stream.toBytes();
-    debugPrint('[AI-HTTP] status=${response.statusCode}');
-
-    if (response.statusCode >= 400) {
-      final body = utf8.decode(bytes, allowMalformed: true);
-      debugPrint('[AI-HTTP] errorBody=$body');
-      lastErrorDetail = 'HTTP ${response.statusCode}\n$body';
-    }
-
-    return http.StreamedResponse(
-      Stream.value(bytes),
-      response.statusCode,
-      contentLength: bytes.length,
-      request: response.request,
-      headers: response.headers,
-      isRedirect: response.isRedirect,
-      persistentConnection: response.persistentConnection,
-      reasonPhrase: response.reasonPhrase,
-    );
-  }
-
-  @override
-  void close() {
-    _inner.close();
   }
 }

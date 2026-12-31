@@ -105,7 +105,7 @@ class _FakeRecipeAiService implements RecipeAiService {
 }
 
 void main() {
-  testWidgets('写真アップロード→AI抽出（2件）→サムネ一括生成まで動作する', (tester) async {
+  testWidgets('写真アップロード→AI抽出（2件）→サムネ自動生成・手動一括再生成まで動作する', (tester) async {
     final fakeAi = _FakeRecipeAiService();
 
     final router = GoRouter(
@@ -137,11 +137,12 @@ void main() {
     await tester.tap(find.text('写真を選択'));
     await tester.pumpAndSettle();
 
-    // AIでレシピを読み取る
+    // AIでレシピを読み取る（抽出後にサムネも自動生成される）
     await tester.tap(find.text('AIでレシピを読み取る'));
     await tester.pumpAndSettle();
 
     expect(fakeAi.extractCallCount, 1);
+    expect(fakeAi.generateCallCount, 2);
     expect(find.text('選択したレシピを登録（2件）'), findsOneWidget);
 
     await tester.scrollUntilVisible(
@@ -151,7 +152,7 @@ void main() {
     );
     expect(find.text('抽出結果（2件）'), findsOneWidget);
 
-    // 一括サムネ生成
+    // 手動での一括サムネ再生成も動作する
     await tester.scrollUntilVisible(
       find.text('選択中のサムネを一括生成（2件）'),
       200,
@@ -162,7 +163,7 @@ void main() {
     await tester.tap(find.text('選択中のサムネを一括生成（2件）'));
     await tester.pumpAndSettle();
 
-    expect(fakeAi.generateCallCount, 2);
+    expect(fakeAi.generateCallCount, 4);
 
     await tester.scrollUntilVisible(
       find.text('ココアマフィン'),

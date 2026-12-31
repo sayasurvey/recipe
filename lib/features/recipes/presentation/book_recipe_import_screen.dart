@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -161,8 +162,14 @@ class _BookRecipeImportScreenState
         _candidates = extracted
             .map((item) => _ExtractedCandidateState(extracted: item))
             .toList();
+        _isExtracting = false;
         _statusMessage = null;
       });
+
+      // 抽出成功後に、選択中のレシピのサムネイル画像を自動で生成する
+      if (_candidates.isNotEmpty) {
+        await _generateSelectedThumbnails();
+      }
     } on RecipeAiFailure catch (e) {
       if (!mounted) {
         return;
@@ -290,18 +297,13 @@ class _BookRecipeImportScreenState
 
     try {
       for (final candidate in targets) {
-        try {
-          final id = await updater.createRecipeWithOptionalThumbnail(
-            recipe: candidate.extracted.recipe,
-            thumbnail: candidate.thumbnail,
-          );
-          createdIds.add(id);
-        } catch (_) {
-          if (candidate.thumbnail != null) {
-            imageUploadFailedCount++;
-          } else {
-            rethrow;
-          }
+        final result = await updater.createRecipeWithOptionalThumbnail(
+          recipe: candidate.extracted.recipe,
+          thumbnail: candidate.thumbnail,
+        );
+        createdIds.add(result.recipeId);
+        if (result.thumbnailUploadFailed) {
+          imageUploadFailedCount++;
         }
       }
 
@@ -327,7 +329,10 @@ class _BookRecipeImportScreenState
       } else {
         context.go(AppRoutes.home);
       }
-    } catch (e) {
+    } catch (e, st) {
+      if (kDebugMode) {
+        debugPrint('_saveSelectedRecipes error: $e\n$st');
+      }
       if (!mounted) {
         return;
       }

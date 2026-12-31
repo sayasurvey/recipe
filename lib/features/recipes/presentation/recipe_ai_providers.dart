@@ -1,5 +1,4 @@
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
@@ -28,6 +27,19 @@ final imagePickerProvider = Provider<ImagePicker>((ref) {
 final recipeImageUpdaterProvider = Provider<RecipeImageUpdater>((ref) {
   return RecipeImageUpdater(ref);
 });
+
+/// 新規レシピと任意サムネイルの保存結果。
+class CreatedRecipeResult {
+  const CreatedRecipeResult({
+    required this.recipeId,
+    this.thumbnailUploadFailed = false,
+    this.thumbnailErrorMessage,
+  });
+
+  final String recipeId;
+  final bool thumbnailUploadFailed;
+  final String? thumbnailErrorMessage;
+}
 
 class RecipeImageUpdater {
   const RecipeImageUpdater(this._ref);
@@ -75,7 +87,10 @@ class RecipeImageUpdater {
   }
 
   /// 新規レシピと生成済みサムネイル（任意）をまとめて登録する。
-  Future<String> createRecipeWithOptionalThumbnail({
+  ///
+  /// レシピ本体の保存が成功したあとにサムネイル画像のアップロードだけが失敗した場合は、
+  /// 呼び出し元で再試行による重複登録が起きないよう [CreatedRecipeResult.recipeId] を返す。
+  Future<CreatedRecipeResult> createRecipeWithOptionalThumbnail({
     required Recipe recipe,
     GeneratedRecipeImage? thumbnail,
   }) async {
@@ -108,12 +123,18 @@ class RecipeImageUpdater {
           imageSource: RecipeImageSource.aiGenerated,
           imagePrompt: thumbnail.prompt,
         );
-      } catch (_) {
-        // レシピ本体の保存は完了しているため、画像アップロード失敗のみ通知用に再送出
-        rethrow;
+      } catch (e, st) {
+        if (kDebugMode) {
+          debugPrint('thumbnail upload failed (recipeId=$recipeId): $e\n$st');
+        }
+        return CreatedRecipeResult(
+          recipeId: recipeId,
+          thumbnailUploadFailed: true,
+          thumbnailErrorMessage: e.toString(),
+        );
       }
     }
 
-    return recipeId;
+    return CreatedRecipeResult(recipeId: recipeId);
   }
 }

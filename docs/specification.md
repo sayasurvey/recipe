@@ -34,7 +34,7 @@
 | **フロントエンド** | Flutter (Dart) / Material 3 | Androidネイティブ相当のパフォーマンス、モダンなUI構築、将来のiOS対応 |
 | **状態管理** | Riverpod (`flutter_riverpod`) | テスト容易性・非同期状態管理（AI生成・Firestore同期）との相性が良い |
 | **ルーティング** | `go_router` | 宣言的ルーティング、認証状態に応じたリダイレクト制御 |
-| **データモデル** | `freezed` / `json_serializable` | イミュータブルなモデル定義とFirestore/Gemini JSONシリアライズ |
+| **データモデル** | 手書きイミュータブルクラス（Phase 1）/ `freezed`・`json_serializable`（Phase 2 で導入再評価） | イミュータブルなモデル定義とFirestore/Gemini JSONシリアライズ |
 | **認証** | Firebase Authentication + `google_sign_in` | Googleアカウントによるシンプルなログインとマルチデバイス同期 |
 | **データベース** | Cloud Firestore | リアルタイム同期・オフラインキャッシュ対応（キッチンでの電波弱環境対策） |
 | **ストレージ** | Cloud Storage for Firebase | AI生成画像およびユーザー撮影画像の保存 |

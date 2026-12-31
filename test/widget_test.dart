@@ -1,30 +1,86 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
+import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-
+import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/main.dart';
 
+class _FakeUser extends Fake implements User {
+  _FakeUser({this.displayName = 'テストユーザー'});
+
+  @override
+  String get uid => 'test-uid';
+
+  @override
+  final String? displayName;
+
+  @override
+  String? get email => 'yona@example.com';
+
+  @override
+  String? get photoURL => null;
+}
+
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('認証状態の読み込み中はローディング表示となりホーム画面が見えない', (WidgetTester tester) async {
+    final controller = StreamController<User?>();
+    addTearDown(controller.close);
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateChangesProvider.overrideWith((ref) => controller.stream),
+        ],
+        child: const RecipePocketApp(),
+      ),
+    );
     await tester.pump();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('ようこそ、Google ユーザー さん'), findsNothing);
+    expect(find.text('Googleでログイン'), findsNothing);
+  });
+
+  testWidgets('未ログイン時はログイン画面へリダイレクトされる', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateChangesProvider.overrideWith((ref) => Stream.value(null)),
+        ],
+        child: const RecipePocketApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Recipe Pocket'), findsOneWidget);
+    expect(find.text('Googleでログイン'), findsOneWidget);
+  });
+
+  testWidgets('ログイン済み時はホーム画面が表示され、タブ切り替えでフォルダ・設定画面へ遷移する', (WidgetTester tester) async {
+    final user = _FakeUser(displayName: 'Yona');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateChangesProvider.overrideWith((ref) => Stream.value(user)),
+          currentAppUserProvider.overrideWith((ref) => Stream.value(null)),
+        ],
+        child: const RecipePocketApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('ようこそ、Yona さん'), findsOneWidget);
+    expect(find.text('Googleでログイン'), findsNothing);
+
+    await tester.tap(find.text('フォルダ'));
+    await tester.pumpAndSettle();
+    expect(find.text('フォルダ機能は準備中です'), findsOneWidget);
+
+    await tester.tap(find.text('設定'));
+    await tester.pumpAndSettle();
+    expect(find.text('利用規約・免責事項'), findsOneWidget);
   });
 }

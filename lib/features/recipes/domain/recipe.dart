@@ -1,4 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
+
+/// `copyWith` で「未指定」と「明示的な `null`」を区別するためのセンチネル値。
+const Object _unset = Object();
 
 /// レシピの引用元種別（仕様書 5.2 sourceType）。
 enum RecipeSourceType {
@@ -71,16 +75,16 @@ class Ingredient {
     String? name,
     String? amount,
     String? unit,
-    String? group,
-    String? note,
+    Object? group = _unset,
+    Object? note = _unset,
   }) {
     return Ingredient(
       id: id ?? this.id,
       name: name ?? this.name,
       amount: amount ?? this.amount,
       unit: unit ?? this.unit,
-      group: group ?? this.group,
-      note: note ?? this.note,
+      group: identical(group, _unset) ? this.group : group as String?,
+      note: identical(note, _unset) ? this.note : note as String?,
     );
   }
 
@@ -135,12 +139,12 @@ class RecipeStep {
   RecipeStep copyWith({
     int? order,
     String? instruction,
-    String? note,
+    Object? note = _unset,
   }) {
     return RecipeStep(
       order: order ?? this.order,
       instruction: instruction ?? this.instruction,
-      note: note ?? this.note,
+      note: identical(note, _unset) ? this.note : note as String?,
     );
   }
 
@@ -221,7 +225,14 @@ class Recipe {
   /// firestore.rules の上限値と一致させたバリデーション用定数。
   static const int maxTitleLength = 200;
   static const int maxIngredients = 200;
+  static const int maxIngredientNameLength = 200;
+  static const int maxIngredientAmountLength = 100;
+  static const int maxIngredientUnitLength = 50;
+  static const int maxIngredientGroupLength = 100;
+  static const int maxIngredientNoteLength = 200;
   static const int maxSteps = 200;
+  static const int maxStepInstructionLength = 2000;
+  static const int maxStepNoteLength = 1000;
   static const int maxNotesLength = 5000;
   static const int maxTasteMemoLength = 5000;
   static const int maxUrlLength = 2048;
@@ -325,6 +336,41 @@ class Recipe {
     };
   }
 
+  /// 編集フォームで更新可能なフィールドのみを Firestore 用 Map に変換する。
+  ///
+  /// 他端末や別機能で更新され得る `cookedCount` / `lastCookedAt` / `folderIds` /
+  /// `imageUrl` 等を上書きしない（Lost Update 防止）。
+  Map<String, dynamic> toEditableFirestoreMap() {
+    final normalizedServings = servings == servings.roundToDouble()
+        ? servings.toInt()
+        : servings;
+
+    return {
+      'title': title.trim(),
+      'sourceType': sourceType.value,
+      'sourceUrl': sourceType == RecipeSourceType.web
+          ? _nullableTrimmed(sourceUrl)
+          : null,
+      'sourceBookTitle': sourceType == RecipeSourceType.book
+          ? _nullableTrimmed(sourceBookTitle)
+          : null,
+      'sourceBookPage': sourceType == RecipeSourceType.book
+          ? _nullableTrimmed(sourceBookPage)
+          : null,
+      'servings': normalizedServings,
+      'cookingTimeMinutes': cookingTimeMinutes,
+      'ingredients': ingredients.map((e) => e.toMap()).toList(growable: false),
+      'steps': [
+        for (var i = 0; i < steps.length; i++)
+          steps[i].copyWith(order: i + 1).toMap(),
+      ],
+      'notes': _nullableTrimmed(notes),
+      'rating': rating,
+      'tasteMemo': _nullableTrimmed(tasteMemo),
+      'isFavorite': isFavorite,
+    };
+  }
+
   /// 人数の表示用文字列（整数なら小数点を省略する）。
   String get formattedServings {
     if (servings == servings.roundToDouble()) {
@@ -336,54 +382,133 @@ class Recipe {
   Recipe copyWith({
     String? id,
     String? title,
-    String? imageUrl,
-    String? imageStoragePath,
+    Object? imageUrl = _unset,
+    Object? imageStoragePath = _unset,
     RecipeImageSource? imageSource,
-    String? imagePrompt,
+    Object? imagePrompt = _unset,
     RecipeSourceType? sourceType,
-    String? sourceUrl,
-    String? sourceBookTitle,
-    String? sourceBookPage,
+    Object? sourceUrl = _unset,
+    Object? sourceBookTitle = _unset,
+    Object? sourceBookPage = _unset,
     double? servings,
-    int? cookingTimeMinutes,
+    Object? cookingTimeMinutes = _unset,
     List<Ingredient>? ingredients,
     List<RecipeStep>? steps,
-    String? notes,
-    double? rating,
-    String? tasteMemo,
+    Object? notes = _unset,
+    Object? rating = _unset,
+    Object? tasteMemo = _unset,
     int? cookedCount,
-    DateTime? lastCookedAt,
+    Object? lastCookedAt = _unset,
     bool? isFavorite,
     List<String>? folderIds,
-    DateTime? createdAt,
-    DateTime? updatedAt,
+    Object? createdAt = _unset,
+    Object? updatedAt = _unset,
   }) {
     return Recipe(
       id: id ?? this.id,
       title: title ?? this.title,
-      imageUrl: imageUrl ?? this.imageUrl,
-      imageStoragePath: imageStoragePath ?? this.imageStoragePath,
+      imageUrl: identical(imageUrl, _unset)
+          ? this.imageUrl
+          : imageUrl as String?,
+      imageStoragePath: identical(imageStoragePath, _unset)
+          ? this.imageStoragePath
+          : imageStoragePath as String?,
       imageSource: imageSource ?? this.imageSource,
-      imagePrompt: imagePrompt ?? this.imagePrompt,
+      imagePrompt: identical(imagePrompt, _unset)
+          ? this.imagePrompt
+          : imagePrompt as String?,
       sourceType: sourceType ?? this.sourceType,
-      sourceUrl: sourceUrl ?? this.sourceUrl,
-      sourceBookTitle: sourceBookTitle ?? this.sourceBookTitle,
-      sourceBookPage: sourceBookPage ?? this.sourceBookPage,
+      sourceUrl: identical(sourceUrl, _unset)
+          ? this.sourceUrl
+          : sourceUrl as String?,
+      sourceBookTitle: identical(sourceBookTitle, _unset)
+          ? this.sourceBookTitle
+          : sourceBookTitle as String?,
+      sourceBookPage: identical(sourceBookPage, _unset)
+          ? this.sourceBookPage
+          : sourceBookPage as String?,
       servings: servings ?? this.servings,
-      cookingTimeMinutes: cookingTimeMinutes ?? this.cookingTimeMinutes,
+      cookingTimeMinutes: identical(cookingTimeMinutes, _unset)
+          ? this.cookingTimeMinutes
+          : cookingTimeMinutes as int?,
       ingredients: ingredients ?? this.ingredients,
       steps: steps ?? this.steps,
-      notes: notes ?? this.notes,
-      rating: rating ?? this.rating,
-      tasteMemo: tasteMemo ?? this.tasteMemo,
+      notes: identical(notes, _unset) ? this.notes : notes as String?,
+      rating: identical(rating, _unset) ? this.rating : rating as double?,
+      tasteMemo: identical(tasteMemo, _unset)
+          ? this.tasteMemo
+          : tasteMemo as String?,
       cookedCount: cookedCount ?? this.cookedCount,
-      lastCookedAt: lastCookedAt ?? this.lastCookedAt,
+      lastCookedAt: identical(lastCookedAt, _unset)
+          ? this.lastCookedAt
+          : lastCookedAt as DateTime?,
       isFavorite: isFavorite ?? this.isFavorite,
       folderIds: folderIds ?? this.folderIds,
-      createdAt: createdAt ?? this.createdAt,
-      updatedAt: updatedAt ?? this.updatedAt,
+      createdAt: identical(createdAt, _unset)
+          ? this.createdAt
+          : createdAt as DateTime?,
+      updatedAt: identical(updatedAt, _unset)
+          ? this.updatedAt
+          : updatedAt as DateTime?,
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is Recipe &&
+            runtimeType == other.runtimeType &&
+            id == other.id &&
+            title == other.title &&
+            imageUrl == other.imageUrl &&
+            imageStoragePath == other.imageStoragePath &&
+            imageSource == other.imageSource &&
+            imagePrompt == other.imagePrompt &&
+            sourceType == other.sourceType &&
+            sourceUrl == other.sourceUrl &&
+            sourceBookTitle == other.sourceBookTitle &&
+            sourceBookPage == other.sourceBookPage &&
+            servings == other.servings &&
+            cookingTimeMinutes == other.cookingTimeMinutes &&
+            listEquals(ingredients, other.ingredients) &&
+            listEquals(steps, other.steps) &&
+            notes == other.notes &&
+            rating == other.rating &&
+            tasteMemo == other.tasteMemo &&
+            cookedCount == other.cookedCount &&
+            lastCookedAt == other.lastCookedAt &&
+            isFavorite == other.isFavorite &&
+            listEquals(folderIds, other.folderIds) &&
+            createdAt == other.createdAt &&
+            updatedAt == other.updatedAt;
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+    id,
+    title,
+    imageUrl,
+    imageStoragePath,
+    imageSource,
+    imagePrompt,
+    sourceType,
+    sourceUrl,
+    sourceBookTitle,
+    sourceBookPage,
+    servings,
+    cookingTimeMinutes,
+    Object.hashAll(ingredients),
+    Object.hashAll(steps),
+    notes,
+    rating,
+    tasteMemo,
+    cookedCount,
+    lastCookedAt,
+    isFavorite,
+    Object.hashAll(folderIds),
+    createdAt,
+    updatedAt,
+  ]);
 }
 
 String? _nullableTrimmed(String? value) {

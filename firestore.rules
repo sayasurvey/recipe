@@ -176,11 +176,47 @@ service cloud.firestore {
         allow read, delete: if isOwner(uid);
         allow create: if isOwner(uid)
           && isValidRecipeFields(request.resource.data)
+          && (!('id' in request.resource.data)
+            || request.resource.data.id == recipeId)
           && (!('createdAt' in request.resource.data)
-            || request.resource.data.createdAt is timestamp);
+            || request.resource.data.createdAt == request.time)
+          && (!('updatedAt' in request.resource.data)
+            || request.resource.data.updatedAt == request.time)
+          && (!('ingredients' in request.resource.data)
+            || request.resource.data.ingredients.size() == 0
+            || (request.resource.data.ingredients[0] is map
+              && (!('name' in request.resource.data.ingredients[0])
+                || isNullableString(request.resource.data.ingredients[0].name, 200))
+              && (!('amount' in request.resource.data.ingredients[0])
+                || isNullableString(request.resource.data.ingredients[0].amount, 100))))
+          && (!('steps' in request.resource.data)
+            || request.resource.data.steps.size() == 0
+            || (request.resource.data.steps[0] is map
+              && (!('instruction' in request.resource.data.steps[0])
+                || isNullableString(request.resource.data.steps[0].instruction, 2000))
+              && (!('note' in request.resource.data.steps[0])
+                || isNullableString(request.resource.data.steps[0].note, 1000))));
         allow update: if isOwner(uid)
           && isValidRecipeFields(request.resource.data)
-          && isCreatedAtUnchanged();
+          && isCreatedAtUnchanged()
+          && (!('id' in request.resource.data)
+            || request.resource.data.id == recipeId)
+          && (!('updatedAt' in request.resource.data)
+            || request.resource.data.updatedAt == request.time)
+          && (!('ingredients' in request.resource.data)
+            || request.resource.data.ingredients.size() == 0
+            || (request.resource.data.ingredients[0] is map
+              && (!('name' in request.resource.data.ingredients[0])
+                || isNullableString(request.resource.data.ingredients[0].name, 200))
+              && (!('amount' in request.resource.data.ingredients[0])
+                || isNullableString(request.resource.data.ingredients[0].amount, 100))))
+          && (!('steps' in request.resource.data)
+            || request.resource.data.steps.size() == 0
+            || (request.resource.data.steps[0] is map
+              && (!('instruction' in request.resource.data.steps[0])
+                || isNullableString(request.resource.data.steps[0].instruction, 2000))
+              && (!('note' in request.resource.data.steps[0])
+                || isNullableString(request.resource.data.steps[0].note, 1000))));
       }
 
       match /folders/{folderId} {

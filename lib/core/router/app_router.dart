@@ -24,8 +24,10 @@ class AppRoutes {
   static const String recipeDetail = '/recipes/:id';
   static const String recipeEdit = '/recipes/:id/edit';
 
-  static String recipeDetailPath(String id) => '/recipes/$id';
-  static String recipeEditPath(String id) => '/recipes/$id/edit';
+  static String recipeDetailPath(String id) =>
+      '/recipes/${Uri.encodeComponent(id)}';
+  static String recipeEditPath(String id) =>
+      '/recipes/${Uri.encodeComponent(id)}/edit';
 }
 
 /// 認証状態ストリームの変化を `go_router` に通知するための ChangeNotifier。

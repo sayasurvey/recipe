@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
@@ -21,7 +22,9 @@ final recipesProvider = StreamProvider<List<Recipe>>((ref) {
 });
 
 /// 指定 ID のレシピ1件をリアルタイム購読する Provider。
-final recipeByIdProvider = StreamProvider.family<Recipe?, String>((
+///
+/// 画面を離れた際に Firestore リスナーを自動解放するため `autoDispose` を使用する。
+final recipeByIdProvider = StreamProvider.autoDispose.family<Recipe?, String>((
   ref,
   recipeId,
 ) {
@@ -98,7 +101,10 @@ class RecipeController extends Notifier<AsyncValue<void>> {
       }
       state = AsyncError(e.message, st);
       return null;
-    } catch (_, st) {
+    } catch (e, st) {
+      if (kDebugMode) {
+        debugPrint('RecipeController error: $e\n$st');
+      }
       if (!ref.mounted) {
         return null;
       }

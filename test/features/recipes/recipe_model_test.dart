@@ -96,5 +96,148 @@ void main() {
       expect(recipe.isFavorite, isFalse);
       expect(recipe.cookedCount, 0);
     });
+
+    test('toEditableFirestoreMap は非編集フィールドを含めない', () {
+      const recipe = Recipe(
+        id: 'r1',
+        title: '  唐揚げ  ',
+        imageUrl: 'https://example.com/image.png',
+        imageStoragePath: 'users/u1/recipes/r1.png',
+        imageSource: RecipeImageSource.userPhoto,
+        sourceType: RecipeSourceType.book,
+        sourceBookTitle: '定番おかず',
+        sourceBookPage: 'p.12',
+        servings: 2.0,
+        cookingTimeMinutes: 20,
+        cookedCount: 5,
+        folderIds: ['f1'],
+        isFavorite: true,
+      );
+
+      final map = recipe.toEditableFirestoreMap();
+
+      expect(map['title'], '唐揚げ');
+      expect(map['servings'], 2);
+      expect(map['sourceBookTitle'], '定番おかず');
+      expect(map['sourceBookPage'], 'p.12');
+      expect(map['sourceUrl'], isNull);
+      expect(map.containsKey('cookedCount'), isFalse);
+      expect(map.containsKey('lastCookedAt'), isFalse);
+      expect(map.containsKey('folderIds'), isFalse);
+      expect(map.containsKey('imageUrl'), isFalse);
+      expect(map.containsKey('imageStoragePath'), isFalse);
+      expect(map.containsKey('imageSource'), isFalse);
+      expect(map.containsKey('createdAt'), isFalse);
+    });
+
+    test('未知の enum 値や不正型要素を安全にフォールバック・スキップする', () {
+      final recipe = Recipe.fromMap(
+        {
+          'title': 'フォールバックテスト',
+          'sourceType': 'unknown_type',
+          'imageSource': 'unknown_image',
+          'ingredients': [
+            'invalid_string',
+            {'name': '塩', 'amount': 1, 'unit': 'つまみ'},
+          ],
+          'steps': [
+            123,
+            {'instruction': '混ぜる'},
+          ],
+          'folderIds': ['f1', 42, 'f2'],
+        },
+        id: 'r_fallback',
+      );
+
+      expect(recipe.sourceType, RecipeSourceType.manual);
+      expect(recipe.imageSource, RecipeImageSource.none);
+      expect(recipe.ingredients.length, 1);
+      expect(recipe.ingredients.single.name, '塩');
+      expect(recipe.ingredients.single.amount, '1');
+      expect(recipe.steps.length, 1);
+      expect(recipe.steps.single.order, 2);
+      expect(recipe.folderIds, ['f1', 'f2']);
+    });
+
+    test('Recipe / Ingredient / RecipeStep の等価性と hashCode が一致する', () {
+      const a = Recipe(
+        id: 'r1',
+        title: '味噌汁',
+        servings: 2,
+        ingredients: [Ingredient(id: 'ing_1', name: '味噌', amount: '大さじ2')],
+        steps: [RecipeStep(order: 1, instruction: '溶かす')],
+      );
+      const b = Recipe(
+        id: 'r1',
+        title: '味噌汁',
+        servings: 2,
+        ingredients: [Ingredient(id: 'ing_1', name: '味噌', amount: '大さじ2')],
+        steps: [RecipeStep(order: 1, instruction: '溶かす')],
+      );
+      const c = Recipe(id: 'r1', title: '豚汁', servings: 2);
+
+      expect(a, equals(b));
+      expect(a.hashCode, equals(b.hashCode));
+      expect(a, isNot(equals(c)));
+      expect(a.ingredients.single, equals(b.ingredients.single));
+      expect(
+        a.ingredients.single.hashCode,
+        equals(b.ingredients.single.hashCode),
+      );
+      expect(a.steps.single, equals(b.steps.single));
+      expect(a.steps.single.hashCode, equals(b.steps.single.hashCode));
+    });
+
+    test('copyWith で明示的に null を渡すと nullable フィールドをクリアできる', () {
+      final original = Recipe(
+        id: 'r1',
+        title: 'テスト',
+        sourceUrl: 'https://example.com',
+        cookingTimeMinutes: 15,
+        rating: 4.0,
+        notes: '備考',
+        tasteMemo: 'メモ',
+        lastCookedAt: DateTime(2026, 12, 31),
+        ingredients: const [
+          Ingredient(
+            id: 'ing_1',
+            name: '塩',
+            group: '調味料',
+            note: 'ひとつまみ',
+          ),
+        ],
+        steps: const [
+          RecipeStep(order: 1, instruction: '振る', note: '均一に'),
+        ],
+      );
+
+      final cleared = original.copyWith(
+        sourceUrl: null,
+        cookingTimeMinutes: null,
+        rating: null,
+        notes: null,
+        tasteMemo: null,
+        lastCookedAt: null,
+        ingredients: [
+          original.ingredients.single.copyWith(group: null, note: null),
+        ],
+        steps: [original.steps.single.copyWith(note: null)],
+      );
+
+      expect(cleared.title, 'テスト');
+      expect(cleared.sourceUrl, isNull);
+      expect(cleared.cookingTimeMinutes, isNull);
+      expect(cleared.rating, isNull);
+      expect(cleared.notes, isNull);
+      expect(cleared.tasteMemo, isNull);
+      expect(cleared.lastCookedAt, isNull);
+      expect(cleared.ingredients.single.group, isNull);
+      expect(cleared.ingredients.single.note, isNull);
+      expect(cleared.steps.single.note, isNull);
+
+      final kept = original.copyWith(title: '変更後');
+      expect(kept.notes, '備考');
+      expect(kept.rating, 4.0);
+    });
   });
 }

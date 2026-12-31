@@ -6,16 +6,23 @@ import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
 
 /// 登録済みレシピの内容を確認し、編集・削除へ遷移できる詳細画面。
-class RecipeDetailScreen extends ConsumerWidget {
+class RecipeDetailScreen extends ConsumerStatefulWidget {
   const RecipeDetailScreen({super.key, required this.recipeId});
 
   final String recipeId;
 
-  Future<void> _confirmAndDelete(
-    BuildContext context,
-    WidgetRef ref,
-    Recipe recipe,
-  ) async {
+  @override
+  ConsumerState<RecipeDetailScreen> createState() => _RecipeDetailScreenState();
+}
+
+class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
+  bool _isDeleting = false;
+
+  Future<void> _confirmAndDelete(Recipe recipe) async {
+    if (_isDeleting) {
+      return;
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -38,32 +45,39 @@ class RecipeDetailScreen extends ConsumerWidget {
       ),
     );
 
-    if (confirmed != true || !context.mounted) {
+    if (confirmed != true || !mounted) {
       return;
     }
 
-    final success = await ref
-        .read(recipeControllerProvider.notifier)
-        .deleteRecipe(recipe.id);
-    if (!context.mounted || !success) {
-      return;
-    }
+    setState(() => _isDeleting = true);
+    try {
+      final success = await ref
+          .read(recipeControllerProvider.notifier)
+          .deleteRecipe(recipe.id);
+      if (!mounted || !success) {
+        return;
+      }
 
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text('レシピを削除しました。'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    context.go(AppRoutes.home);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('レシピを削除しました。'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      context.go(AppRoutes.home);
+    } finally {
+      if (mounted) {
+        setState(() => _isDeleting = false);
+      }
+    }
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     ref.listenRecipeError(context);
-    final recipeAsync = ref.watch(recipeByIdProvider(recipeId));
+    final recipeAsync = ref.watch(recipeByIdProvider(widget.recipeId));
 
     return recipeAsync.when(
       loading: () => Scaffold(
@@ -84,8 +98,9 @@ class RecipeDetailScreen extends ConsumerWidget {
 
         return _RecipeDetailBody(
           recipe: recipe,
+          isDeleting: _isDeleting,
           onEdit: () => context.push(AppRoutes.recipeEditPath(recipe.id)),
-          onDelete: () => _confirmAndDelete(context, ref, recipe),
+          onDelete: () => _confirmAndDelete(recipe),
         );
       },
     );
@@ -95,11 +110,13 @@ class RecipeDetailScreen extends ConsumerWidget {
 class _RecipeDetailBody extends StatelessWidget {
   const _RecipeDetailBody({
     required this.recipe,
+    required this.isDeleting,
     required this.onEdit,
     required this.onDelete,
   });
 
   final Recipe recipe;
+  final bool isDeleting;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
@@ -114,241 +131,306 @@ class _RecipeDetailBody extends StatelessWidget {
         actions: [
           IconButton(
             tooltip: '編集',
-            onPressed: onEdit,
+            onPressed: isDeleting ? null : onEdit,
             icon: const Icon(Icons.edit_outlined),
           ),
           IconButton(
             tooltip: '削除',
-            onPressed: onDelete,
-            icon: const Icon(Icons.delete_outline_rounded),
+            onPressed: isDeleting ? null : onDelete,
+            icon: isDeleting
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.delete_outline_rounded),
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-        children: [
-          _buildHeroPlaceholder(colorScheme),
-          const SizedBox(height: 16),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(
-                  recipe.title,
-                  style: theme.textTheme.headlineSmall?.copyWith(
+      body: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            sliver: SliverList.list(
+              children: [
+                _buildHeroPlaceholder(colorScheme),
+                const SizedBox(height: 16),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        recipe.title,
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    if (recipe.isFavorite)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8, top: 4),
+                        child: Icon(
+                          Icons.favorite_rounded,
+                          color: colorScheme.primary,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _InfoChip(
+                      icon: Icons.people_outline_rounded,
+                      label: recipe.formattedServings,
+                    ),
+                    if (recipe.cookingTimeMinutes != null)
+                      _InfoChip(
+                        icon: Icons.timer_outlined,
+                        label: '${recipe.cookingTimeMinutes}分',
+                      ),
+                    if (recipe.rating != null)
+                      _InfoChip(
+                        icon: Icons.star_rounded,
+                        label: recipe.rating!.toStringAsFixed(1),
+                      ),
+                    _InfoChip(
+                      icon: Icons.source_outlined,
+                      label: recipe.sourceType.label,
+                    ),
+                  ],
+                ),
+                if (_hasSourceDetail) ...[
+                  const SizedBox(height: 12),
+                  Card(
+                    margin: EdgeInsets.zero,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        children: [
+                          Icon(
+                            recipe.sourceType == RecipeSourceType.web
+                                ? Icons.link_rounded
+                                : Icons.menu_book_outlined,
+                            size: 18,
+                            color: colorScheme.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              recipe.sourceType == RecipeSourceType.web
+                                  ? recipe.sourceUrl!
+                                  : [
+                                      if (recipe.sourceBookTitle != null)
+                                        recipe.sourceBookTitle!,
+                                      if (recipe.sourceBookPage != null)
+                                        recipe.sourceBookPage!,
+                                    ].join(' / '),
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Text(
+                  '材料（${recipe.formattedServings}）',
+                  style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-              ),
-              if (recipe.isFavorite)
-                Padding(
-                  padding: const EdgeInsets.only(left: 8, top: 4),
-                  child: Icon(
-                    Icons.favorite_rounded,
-                    color: colorScheme.primary,
-                  ),
-                ),
-            ],
+              ],
+            ),
           ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _InfoChip(
-                icon: Icons.people_outline_rounded,
-                label: recipe.formattedServings,
-              ),
-              if (recipe.cookingTimeMinutes != null)
-                _InfoChip(
-                  icon: Icons.timer_outlined,
-                  label: '${recipe.cookingTimeMinutes}分',
-                ),
-              if (recipe.rating != null)
-                _InfoChip(
-                  icon: Icons.star_rounded,
-                  label: recipe.rating!.toStringAsFixed(1),
-                ),
-              _InfoChip(
-                icon: Icons.source_outlined,
-                label: recipe.sourceType.label,
-              ),
-            ],
-          ),
-          if (_hasSourceDetail) ...[
-            const SizedBox(height: 12),
-            Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Row(
-                  children: [
-                    Icon(
-                      recipe.sourceType == RecipeSourceType.web
-                          ? Icons.link_rounded
-                          : Icons.menu_book_outlined,
-                      size: 18,
-                      color: colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        recipe.sourceType == RecipeSourceType.web
-                            ? recipe.sourceUrl!
-                            : [
-                                if (recipe.sourceBookTitle != null)
-                                  recipe.sourceBookTitle!,
-                                if (recipe.sourceBookPage != null)
-                                  recipe.sourceBookPage!,
-                              ].join(' / '),
-                        style: theme.textTheme.bodyMedium,
+          if (recipe.ingredients.isEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverToBoxAdapter(
+                child: Card(
+                  margin: EdgeInsets.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(
+                      '材料は登録されていません。',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
                       ),
                     ),
-                  ],
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverList.builder(
+                itemCount: recipe.ingredients.length,
+                itemBuilder: (context, index) {
+                  final ingredient = recipe.ingredients[index];
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (ingredient.group != null)
+                                  Text(
+                                    '【${ingredient.group}】',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: colorScheme.primary,
+                                    ),
+                                  ),
+                                Text(
+                                  ingredient.name,
+                                  style: theme.textTheme.bodyLarge,
+                                ),
+                                if (ingredient.note != null)
+                                  Text(
+                                    ingredient.note!,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            '${ingredient.amount}${ingredient.unit}',
+                            style: theme.textTheme.bodyLarge?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            sliver: SliverToBoxAdapter(
+              child: Text(
+                '調理手順',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
                 ),
               ),
             ),
-          ],
-          const SizedBox(height: 16),
-          _DetailSection(
-            title: '材料（${recipe.formattedServings}）',
-            child: recipe.ingredients.isEmpty
-                ? Text(
-                    '材料は登録されていません。',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  )
-                : Column(
-                    children: [
-                      for (final ingredient in recipe.ingredients)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    if (ingredient.group != null)
-                                      Text(
-                                        '【${ingredient.group}】',
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              color: colorScheme.primary,
-                                            ),
-                                      ),
-                                    Text(
-                                      ingredient.name,
-                                      style: theme.textTheme.bodyLarge,
-                                    ),
-                                    if (ingredient.note != null)
-                                      Text(
-                                        ingredient.note!,
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                              color:
-                                                  colorScheme.onSurfaceVariant,
-                                            ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Text(
-                                '${ingredient.amount}${ingredient.unit}',
-                                style: theme.textTheme.bodyLarge?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
           ),
-          const SizedBox(height: 16),
-          _DetailSection(
-            title: '調理手順',
-            child: recipe.steps.isEmpty
-                ? Text(
-                    '手順は登録されていません。',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
+          if (recipe.steps.isEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverToBoxAdapter(
+                child: Card(
+                  margin: EdgeInsets.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(
+                      '手順は登録されていません。',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
                     ),
-                  )
-                : Column(
-                    children: [
-                      for (final step in recipe.steps)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              CircleAvatar(
-                                radius: 13,
-                                backgroundColor: colorScheme.primaryContainer,
-                                child: Text(
-                                  '${step.order}',
-                                  style: theme.textTheme.labelMedium?.copyWith(
-                                    color: colorScheme.primary,
-                                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverList.builder(
+                itemCount: recipe.steps.length,
+                itemBuilder: (context, index) {
+                  final step = recipe.steps[index];
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          CircleAvatar(
+                            radius: 13,
+                            backgroundColor: colorScheme.primaryContainer,
+                            child: Text(
+                              '${step.order}',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: colorScheme.primary,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  step.instruction,
+                                  style: theme.textTheme.bodyLarge,
+                                ),
+                                if (step.note != null) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    step.note!,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: colorScheme.onSurfaceVariant,
+                                    ),
                                   ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      step.instruction,
-                                      style: theme.textTheme.bodyLarge,
-                                    ),
-                                    if (step.note != null) ...[
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        step.note!,
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                              color:
-                                                  colorScheme.onSurfaceVariant,
-                                            ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            ],
+                                ],
+                              ],
+                            ),
                           ),
-                        ),
-                    ],
-                  ),
-          ),
-          if (recipe.tasteMemo != null || recipe.notes != null) ...[
-            const SizedBox(height: 16),
-            _DetailSection(
-              title: 'メモ',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (recipe.tasteMemo != null) ...[
-                    Text('味のメモ・感想', style: theme.textTheme.labelLarge),
-                    const SizedBox(height: 4),
-                    Text(recipe.tasteMemo!, style: theme.textTheme.bodyMedium),
-                  ],
-                  if (recipe.tasteMemo != null && recipe.notes != null)
-                    const SizedBox(height: 12),
-                  if (recipe.notes != null) ...[
-                    Text('備考', style: theme.textTheme.labelLarge),
-                    const SizedBox(height: 4),
-                    Text(recipe.notes!, style: theme.textTheme.bodyMedium),
-                  ],
-                ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
-          ],
+          if (recipe.tasteMemo != null || recipe.notes != null)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              sliver: SliverToBoxAdapter(
+                child: _DetailSection(
+                  title: 'メモ',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (recipe.tasteMemo != null) ...[
+                        Text('味のメモ・感想', style: theme.textTheme.labelLarge),
+                        const SizedBox(height: 4),
+                        Text(
+                          recipe.tasteMemo!,
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                      ],
+                      if (recipe.tasteMemo != null && recipe.notes != null)
+                        const SizedBox(height: 12),
+                      if (recipe.notes != null) ...[
+                        Text('備考', style: theme.textTheme.labelLarge),
+                        const SizedBox(height: 4),
+                        Text(recipe.notes!, style: theme.textTheme.bodyMedium),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          const SliverToBoxAdapter(child: SizedBox(height: 32)),
         ],
       ),
     );

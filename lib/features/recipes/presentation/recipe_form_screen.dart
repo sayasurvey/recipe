@@ -4,97 +4,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
+import 'package:recipe_pocket/features/recipes/domain/recipe_validator.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
-
-/// フォーム内で材料1行分の入力コントローラを保持するクラス。
-class _IngredientFormItem {
-  _IngredientFormItem({
-    required this.id,
-    String name = '',
-    String amount = '',
-    this._unit = '',
-    this._group,
-    this._note,
-  }) : nameController = TextEditingController(text: name),
-       amountController = TextEditingController(text: amount);
-
-  factory _IngredientFormItem.fromIngredient(Ingredient ingredient) {
-    return _IngredientFormItem(
-      id: ingredient.id,
-      name: ingredient.name,
-      amount: ingredient.amount,
-      unit: ingredient.unit,
-      group: ingredient.group,
-      note: ingredient.note,
-    );
-  }
-
-  final String id;
-  final TextEditingController nameController;
-  final TextEditingController amountController;
-  final String _unit;
-  final String? _group;
-  final String? _note;
-
-  bool get isCompletelyEmpty =>
-      nameController.text.trim().isEmpty &&
-      amountController.text.trim().isEmpty;
-
-  Ingredient toIngredient() {
-    return Ingredient(
-      id: id,
-      name: nameController.text.trim(),
-      amount: amountController.text.trim(),
-      unit: _unit,
-      group: _group,
-      note: _note,
-    );
-  }
-
-  void dispose() {
-    nameController.dispose();
-    amountController.dispose();
-  }
-}
-
-/// フォーム内で調理手順1ステップ分の入力コントローラを保持するクラス。
-class _StepFormItem {
-  _StepFormItem({
-    required this.keyId,
-    String instruction = '',
-    String note = '',
-  }) : instructionController = TextEditingController(text: instruction),
-       noteController = TextEditingController(text: note);
-
-  factory _StepFormItem.fromStep(RecipeStep step, String keyId) {
-    return _StepFormItem(
-      keyId: keyId,
-      instruction: step.instruction,
-      note: step.note ?? '',
-    );
-  }
-
-  final String keyId;
-  final TextEditingController instructionController;
-  final TextEditingController noteController;
-
-  bool get isCompletelyEmpty =>
-      instructionController.text.trim().isEmpty &&
-      noteController.text.trim().isEmpty;
-
-  RecipeStep toStep(int order) {
-    return RecipeStep(
-      order: order,
-      instruction: instructionController.text.trim(),
-      note: noteController.text.trim(),
-    );
-  }
-
-  void dispose() {
-    instructionController.dispose();
-    noteController.dispose();
-  }
-}
+import 'package:recipe_pocket/features/recipes/presentation/widgets/recipe_form_widgets.dart';
 
 /// レシピの新規登録・編集画面。
 ///
@@ -131,9 +43,14 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
   late bool _isFavorite;
   double? _rating;
 
-  final List<_IngredientFormItem> _ingredients = [];
-  final List<_StepFormItem> _steps = [];
-  int _itemSequence = 0;
+  final List<IngredientFormItem> _ingredients = [];
+  final List<StepFormItem> _steps = [];
+
+  /// `ReorderableListView` の `ValueKey` 用に単調増加するローカルシーケンス。
+  int _localKeySequence = 0;
+
+  /// 新規追加する材料の Firestore 用 `id` が既存IDと衝突しないように管理するシーケンス。
+  int _ingredientIdSequence = 0;
 
   @override
   void initState() {
@@ -170,9 +87,22 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
     _rating = initial?.rating;
 
     if (initial != null && initial.ingredients.isNotEmpty) {
+      // 既存の `ing_<N>` の最大番号を把握し、新規追加時のID衝突を防ぐ
       for (final ingredient in initial.ingredients) {
-        _itemSequence++;
-        _ingredients.add(_IngredientFormItem.fromIngredient(ingredient));
+        final match = RegExp(r'^ing_(\d+)$').firstMatch(ingredient.id);
+        if (match != null) {
+          final parsed = int.tryParse(match.group(1)!);
+          if (parsed != null && parsed > _ingredientIdSequence) {
+            _ingredientIdSequence = parsed;
+          }
+        }
+        _localKeySequence++;
+        _ingredients.add(
+          IngredientFormItem.fromIngredient(
+            ingredient,
+            keyId: 'ing_key_$_localKeySequence',
+          ),
+        );
       }
     } else {
       _addIngredient();
@@ -180,8 +110,10 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
 
     if (initial != null && initial.steps.isNotEmpty) {
       for (final step in initial.steps) {
-        _itemSequence++;
-        _steps.add(_StepFormItem.fromStep(step, 'step_$_itemSequence'));
+        _localKeySequence++;
+        _steps.add(
+          StepFormItem.fromStep(step, keyId: 'step_key_$_localKeySequence'),
+        );
       }
     } else {
       _addStep();
@@ -207,10 +139,20 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
     super.dispose();
   }
 
+  String _nextIngredientId() {
+    final existingIds = _ingredients.map((item) => item.id).toSet();
+    do {
+      _ingredientIdSequence++;
+    } while (existingIds.contains('ing_$_ingredientIdSequence'));
+    return 'ing_$_ingredientIdSequence';
+  }
+
   void _addIngredient() {
-    _itemSequence++;
+    _localKeySequence++;
+    final keyId = 'ing_key_$_localKeySequence';
+    final ingredientId = _nextIngredientId();
     setState(() {
-      _ingredients.add(_IngredientFormItem(id: 'ing_$_itemSequence'));
+      _ingredients.add(IngredientFormItem(keyId: keyId, id: ingredientId));
     });
   }
 
@@ -229,9 +171,9 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
   }
 
   void _addStep() {
-    _itemSequence++;
+    _localKeySequence++;
     setState(() {
-      _steps.add(_StepFormItem(keyId: 'step_$_itemSequence'));
+      _steps.add(StepFormItem(keyId: 'step_key_$_localKeySequence'));
     });
   }
 
@@ -389,79 +331,195 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listenRecipeError(context);
-    final isSubmitting = ref.watch(recipeControllerProvider).isLoading;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.isEditing ? 'レシピを編集' : 'レシピを登録'),
         actions: [
-          IconButton(
-            tooltip: _isFavorite ? 'お気に入り解除' : 'お気に入りに追加',
-            onPressed: isSubmitting
-                ? null
-                : () => setState(() => _isFavorite = !_isFavorite),
-            icon: Icon(
-              _isFavorite
-                  ? Icons.favorite_rounded
-                  : Icons.favorite_border_rounded,
-              color: _isFavorite ? Theme.of(context).colorScheme.primary : null,
-            ),
+          // 送信状態の変化でフォーム全体が再ビルドされないよう Consumer を分離する
+          Consumer(
+            builder: (context, ref, _) {
+              final isSubmitting = ref.watch(
+                recipeControllerProvider.select((state) => state.isLoading),
+              );
+              return IconButton(
+                tooltip: _isFavorite ? 'お気に入り解除' : 'お気に入りに追加',
+                onPressed: isSubmitting
+                    ? null
+                    : () => setState(() => _isFavorite = !_isFavorite),
+                icon: Icon(
+                  _isFavorite
+                      ? Icons.favorite_rounded
+                      : Icons.favorite_border_rounded,
+                  color: _isFavorite
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
+                ),
+              );
+            },
           ),
           Padding(
             padding: const EdgeInsets.only(right: 8),
-            child: TextButton(
-              onPressed: isSubmitting ? null : _submit,
-              child: isSubmitting
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('保存'),
+            child: Consumer(
+              builder: (context, ref, _) {
+                final isSubmitting = ref.watch(
+                  recipeControllerProvider.select((state) => state.isLoading),
+                );
+                return TextButton(
+                  onPressed: isSubmitting ? null : _submit,
+                  child: isSubmitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('保存'),
+                );
+              },
             ),
           ),
         ],
       ),
       body: Form(
         key: _formKey,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildBasicInfoSection(context),
-              const SizedBox(height: 16),
-              _buildSourceSection(context),
-              const SizedBox(height: 16),
-              _buildIngredientsSection(context),
-              const SizedBox(height: 16),
-              _buildStepsSection(context),
-              const SizedBox(height: 16),
-              _buildMemoAndRatingSection(context),
-              const SizedBox(height: 24),
-              FilledButton.icon(
-                onPressed: isSubmitting ? null : _submit,
-                icon: isSubmitting
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.check_rounded),
-                label: Text(widget.isEditing ? '変更を保存' : 'レシピを登録'),
+        child: CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              sliver: SliverList.list(
+                children: [
+                  _buildBasicInfoSection(context),
+                  const SizedBox(height: 16),
+                  _buildSourceSection(context),
+                ],
               ),
-            ],
-          ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverToBoxAdapter(
+                child: RecipeFormSectionHeader(
+                  title: '材料',
+                  icon: Icons.shopping_basket_outlined,
+                  trailing: TextButton.icon(
+                    onPressed: _ingredients.length >= Recipe.maxIngredients
+                        ? null
+                        : _addIngredient,
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('行を追加'),
+                  ),
+                ),
+              ),
+            ),
+            if (_ingredients.isEmpty)
+              const SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                sliver: SliverToBoxAdapter(
+                  child: Text('材料が未登録です。「行を追加」から入力できます。'),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverReorderableList(
+                  itemCount: _ingredients.length,
+                  onReorderItem: _reorderIngredient,
+                  itemBuilder: (context, index) {
+                    final item = _ingredients[index];
+                    return Padding(
+                      key: ValueKey(item.keyId),
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: IngredientRowEditor(
+                        index: index,
+                        item: item,
+                        onRemove: () => _removeIngredient(index),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverToBoxAdapter(
+                child: RecipeFormSectionHeader(
+                  title: '調理手順',
+                  icon: Icons.format_list_numbered_rounded,
+                  trailing: TextButton.icon(
+                    onPressed: _steps.length >= Recipe.maxSteps
+                        ? null
+                        : _addStep,
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('手順を追加'),
+                  ),
+                ),
+              ),
+            ),
+            if (_steps.isEmpty)
+              const SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                sliver: SliverToBoxAdapter(
+                  child: Text('手順が未登録です。「手順を追加」から入力できます。'),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverReorderableList(
+                  itemCount: _steps.length,
+                  onReorderItem: _reorderStep,
+                  itemBuilder: (context, index) {
+                    final item = _steps[index];
+                    return Padding(
+                      key: ValueKey(item.keyId),
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: StepRowEditor(
+                        index: index,
+                        item: item,
+                        onRemove: () => _removeStep(index),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
+              sliver: SliverList.list(
+                children: [
+                  _buildMemoAndRatingSection(context),
+                  const SizedBox(height: 24),
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final isSubmitting = ref.watch(
+                        recipeControllerProvider.select(
+                          (state) => state.isLoading,
+                        ),
+                      );
+                      return FilledButton.icon(
+                        onPressed: isSubmitting ? null : _submit,
+                        icon: isSubmitting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.check_rounded),
+                        label: Text(widget.isEditing ? '変更を保存' : 'レシピを登録'),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
   Widget _buildBasicInfoSection(BuildContext context) {
-    return _SectionCard(
+    return RecipeFormSectionCard(
       title: '基本情報',
       icon: Icons.restaurant_menu_rounded,
       child: Column(
@@ -475,16 +533,7 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
               hintText: '例: 鶏むね肉のしっとりネギ塩だれ',
               border: OutlineInputBorder(),
             ),
-            validator: (value) {
-              final trimmed = value?.trim() ?? '';
-              if (trimmed.isEmpty) {
-                return 'レシピ名を入力してください。';
-              }
-              if (trimmed.length > Recipe.maxTitleLength) {
-                return 'レシピ名は200文字以内で入力してください。';
-              }
-              return null;
-            },
+            validator: RecipeValidator.validateTitle,
           ),
           const SizedBox(height: 12),
           Row(
@@ -506,15 +555,7 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
                     suffixText: '人前',
                     border: OutlineInputBorder(),
                   ),
-                  validator: (value) {
-                    final parsed = double.tryParse(value?.trim() ?? '');
-                    if (parsed == null ||
-                        parsed <= 0 ||
-                        parsed > Recipe.maxServings) {
-                      return '1〜1000で入力';
-                    }
-                    return null;
-                  },
+                  validator: RecipeValidator.validateServingsText,
                 ),
               ),
               const SizedBox(width: 12),
@@ -529,17 +570,7 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
                     suffixText: '分',
                     border: OutlineInputBorder(),
                   ),
-                  validator: (value) {
-                    final trimmed = value?.trim() ?? '';
-                    if (trimmed.isEmpty) {
-                      return null;
-                    }
-                    final parsed = int.tryParse(trimmed);
-                    if (parsed == null || parsed < 0) {
-                      return '0以上で入力';
-                    }
-                    return null;
-                  },
+                  validator: RecipeValidator.validateCookingTimeText,
                 ),
               ),
             ],
@@ -550,7 +581,7 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
   }
 
   Widget _buildSourceSection(BuildContext context) {
-    return _SectionCard(
+    return RecipeFormSectionCard(
       title: '引用元情報',
       icon: Icons.menu_book_outlined,
       child: Column(
@@ -579,21 +610,7 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
                 hintText: 'https://example.com/recipe/...',
                 border: OutlineInputBorder(),
               ),
-              validator: (value) {
-                final trimmed = value?.trim() ?? '';
-                if (trimmed.isEmpty) {
-                  return null;
-                }
-                final uri = Uri.tryParse(trimmed);
-                final isValid =
-                    uri != null &&
-                    (uri.scheme == 'http' || uri.scheme == 'https') &&
-                    uri.host.isNotEmpty;
-                if (!isValid || trimmed.length > Recipe.maxUrlLength) {
-                  return 'http:// または https:// で始まるURLを入力してください。';
-                }
-                return null;
-              },
+              validator: RecipeValidator.validateWebUrl,
             ),
           ] else if (_sourceType == RecipeSourceType.book) ...[
             const SizedBox(height: 12),
@@ -624,95 +641,11 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
     );
   }
 
-  Widget _buildIngredientsSection(BuildContext context) {
-    return _SectionCard(
-      title: '材料',
-      icon: Icons.shopping_basket_outlined,
-      trailing: TextButton.icon(
-        onPressed: _ingredients.length >= Recipe.maxIngredients
-            ? null
-            : _addIngredient,
-        icon: const Icon(Icons.add_rounded, size: 18),
-        label: const Text('行を追加'),
-      ),
-      child: Column(
-        children: [
-          if (_ingredients.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: Text('材料が未登録です。「行を追加」から入力できます。'),
-            )
-          else
-            ReorderableListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              buildDefaultDragHandles: false,
-              itemCount: _ingredients.length,
-              onReorderItem: _reorderIngredient,
-              itemBuilder: (context, index) {
-                final item = _ingredients[index];
-                return Padding(
-                  key: ValueKey(item.id),
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _IngredientRowEditor(
-                    index: index,
-                    item: item,
-                    onRemove: () => _removeIngredient(index),
-                  ),
-                );
-              },
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStepsSection(BuildContext context) {
-    return _SectionCard(
-      title: '調理手順',
-      icon: Icons.format_list_numbered_rounded,
-      trailing: TextButton.icon(
-        onPressed: _steps.length >= Recipe.maxSteps ? null : _addStep,
-        icon: const Icon(Icons.add_rounded, size: 18),
-        label: const Text('手順を追加'),
-      ),
-      child: Column(
-        children: [
-          if (_steps.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: Text('手順が未登録です。「手順を追加」から入力できます。'),
-            )
-          else
-            ReorderableListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              buildDefaultDragHandles: false,
-              itemCount: _steps.length,
-              onReorderItem: _reorderStep,
-              itemBuilder: (context, index) {
-                final item = _steps[index];
-                return Padding(
-                  key: ValueKey(item.keyId),
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _StepRowEditor(
-                    index: index,
-                    item: item,
-                    onRemove: () => _removeStep(index),
-                  ),
-                );
-              },
-            ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildMemoAndRatingSection(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return _SectionCard(
+    return RecipeFormSectionCard(
       title: '評価・メモ',
       icon: Icons.star_outline_rounded,
       child: Column(
@@ -776,225 +709,6 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
               border: OutlineInputBorder(),
               alignLabelWithHint: true,
               counterText: '',
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SectionCard extends StatelessWidget {
-  const _SectionCard({
-    required this.title,
-    required this.icon,
-    required this.child,
-    this.trailing,
-  });
-
-  final String title;
-  final IconData icon;
-  final Widget child;
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 20, color: colorScheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                ?trailing,
-              ],
-            ),
-            const SizedBox(height: 12),
-            child,
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _IngredientRowEditor extends StatelessWidget {
-  const _IngredientRowEditor({
-    required this.index,
-    required this.item,
-    required this.onRemove,
-  });
-
-  final int index;
-  final _IngredientFormItem item;
-  final VoidCallback onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.7),
-        ),
-      ),
-      child: Row(
-        children: [
-          ReorderableDragStartListener(
-            index: index,
-            child: Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Icon(
-                Icons.drag_indicator_rounded,
-                color: colorScheme.outline,
-              ),
-            ),
-          ),
-          Expanded(
-            flex: 3,
-            child: TextFormField(
-              controller: item.nameController,
-              decoration: const InputDecoration(
-                labelText: '材料名',
-                hintText: '例: 鶏むね肉',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            flex: 2,
-            child: TextFormField(
-              controller: item.amountController,
-              decoration: const InputDecoration(
-                labelText: '分量',
-                hintText: '例: 300g',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-          IconButton(
-            tooltip: '材料を削除',
-            onPressed: onRemove,
-            icon: Icon(
-              Icons.close_rounded,
-              size: 20,
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StepRowEditor extends StatelessWidget {
-  const _StepRowEditor({
-    required this.index,
-    required this.item,
-    required this.onRemove,
-  });
-
-  final int index;
-  final _StepFormItem item;
-  final VoidCallback onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.7),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              ReorderableDragStartListener(
-                index: index,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Icon(
-                    Icons.drag_indicator_rounded,
-                    color: colorScheme.outline,
-                  ),
-                ),
-              ),
-              CircleAvatar(
-                radius: 12,
-                backgroundColor: colorScheme.primaryContainer,
-                child: Text(
-                  '${index + 1}',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colorScheme.primary,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text('ステップ ${index + 1}', style: theme.textTheme.labelLarge),
-              const Spacer(),
-              IconButton(
-                tooltip: '手順を削除',
-                onPressed: onRemove,
-                icon: Icon(
-                  Icons.close_rounded,
-                  size: 20,
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          TextFormField(
-            controller: item.instructionController,
-            maxLines: 3,
-            minLines: 2,
-            decoration: const InputDecoration(
-              labelText: '手順',
-              hintText: '例: 鶏むね肉をそぎ切りにし、片栗粉をまぶす。',
-              isDense: true,
-              border: OutlineInputBorder(),
-              alignLabelWithHint: true,
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextFormField(
-            controller: item.noteController,
-            decoration: const InputDecoration(
-              labelText: 'コツ・補足メモ（任意）',
-              hintText: '例: 繊維を断ち切るように切ると柔らかい',
-              isDense: true,
-              border: OutlineInputBorder(),
             ),
           ),
         ],

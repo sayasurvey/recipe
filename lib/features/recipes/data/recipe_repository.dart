@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:recipe_pocket/core/constants/firestore_collections.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
+import 'package:recipe_pocket/features/recipes/domain/recipe_validator.dart';
 
 /// レシピ操作時に発生するユーザー向けエラー。
 class RecipeFailure implements Exception {
@@ -17,22 +19,34 @@ class RecipeRepository {
   RecipeRepository({FirebaseFirestore? firestore})
     : _firestore = firestore ?? FirebaseFirestore.instance;
 
+  /// レシピ一覧購読のデフォルト取得件数上限。
+  static const int defaultRecipesLimit = 100;
+
   final FirebaseFirestore _firestore;
 
   CollectionReference<Map<String, dynamic>> _recipesCollection(String uid) {
-    return _firestore.collection('users').doc(uid).collection('recipes');
+    return _firestore
+        .collection(FirestoreCollections.users)
+        .doc(uid)
+        .collection(FirestoreCollections.recipes);
   }
 
   /// ユーザーのレシピ一覧を更新日時の降順でリアルタイム購読する。
-  Stream<List<Recipe>> watchRecipes(String uid) {
-    return _recipesCollection(uid)
-        .orderBy('updatedAt', descending: true)
-        .snapshots()
-        .map(
-          (snapshot) => snapshot.docs
-              .map(Recipe.fromFirestore)
-              .toList(growable: false),
-        );
+  Stream<List<Recipe>> watchRecipes(
+    String uid, {
+    int? limit = defaultRecipesLimit,
+  }) {
+    Query<Map<String, dynamic>> query = _recipesCollection(
+      uid,
+    ).orderBy('updatedAt', descending: true);
+    if (limit != null) {
+      query = query.limit(limit);
+    }
+    return query.snapshots().map(
+      (snapshot) => snapshot.docs
+          .map(Recipe.fromFirestore)
+          .toList(growable: false),
+    );
   }
 
   /// 指定されたレシピ1件をリアルタイム購読する。
@@ -64,7 +78,10 @@ class RecipeRepository {
     }
   }
 
-  /// 既存レシピを更新する（`createdAt` はルール保護のため変更しない）。
+  /// 既存レシピを更新する。
+  ///
+  /// `createdAt` やフォーム非編集項目（`cookedCount` / `lastCookedAt` /
+  /// `folderIds` / `imageUrl` 等）を上書きしないよう部分更新を行う。
   Future<void> updateRecipe(String uid, Recipe recipe) async {
     if (recipe.id.isEmpty) {
       throw const RecipeFailure('更新対象のレシピが見つかりません。');
@@ -73,7 +90,7 @@ class RecipeRepository {
 
     try {
       final docRef = _recipesCollection(uid).doc(recipe.id);
-      final payload = recipe.toFirestoreMap()
+      final payload = recipe.toEditableFirestoreMap()
         ..['updatedAt'] = FieldValue.serverTimestamp();
 
       await docRef.update(payload);
@@ -96,37 +113,9 @@ class RecipeRepository {
   }
 
   void _validateForSave(Recipe recipe) {
-    final title = recipe.title.trim();
-    if (title.isEmpty) {
-      throw const RecipeFailure('レシピ名を入力してください。');
-    }
-    if (title.length > Recipe.maxTitleLength) {
-      throw const RecipeFailure('レシピ名は200文字以内で入力してください。');
-    }
-    if (recipe.servings <= 0 || recipe.servings > Recipe.maxServings) {
-      throw const RecipeFailure('基準人数は1〜1000の範囲で入力してください。');
-    }
-    if (recipe.cookingTimeMinutes != null && recipe.cookingTimeMinutes! < 0) {
-      throw const RecipeFailure('調理時間は0分以上で入力してください。');
-    }
-    if (recipe.sourceType == RecipeSourceType.web &&
-        recipe.sourceUrl != null &&
-        recipe.sourceUrl!.trim().isNotEmpty) {
-      final url = recipe.sourceUrl!.trim();
-      final uri = Uri.tryParse(url);
-      final isWebUrl =
-          uri != null &&
-          (uri.scheme == 'http' || uri.scheme == 'https') &&
-          uri.host.isNotEmpty;
-      if (!isWebUrl || url.length > Recipe.maxUrlLength) {
-        throw const RecipeFailure('有効なURL（http:// または https://）を入力してください。');
-      }
-    }
-    if (recipe.ingredients.length > Recipe.maxIngredients) {
-      throw const RecipeFailure('材料は200件以内で登録してください。');
-    }
-    if (recipe.steps.length > Recipe.maxSteps) {
-      throw const RecipeFailure('調理手順は200件以内で登録してください。');
+    final error = RecipeValidator.validateForSave(recipe);
+    if (error != null) {
+      throw RecipeFailure(error);
     }
   }
 

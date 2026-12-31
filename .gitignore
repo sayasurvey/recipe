@@ -38,6 +38,7 @@ client_secret*.json
 android/app/google-services.json
 ios/Runner/GoogleService-Info.plist
 lib/firebase_options.dart
+firebase.json
 
 # Flutter / Dart 生成物
 .dart_tool/

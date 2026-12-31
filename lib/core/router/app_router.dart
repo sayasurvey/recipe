@@ -1,0 +1,129 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
+import 'package:recipe_pocket/features/auth/presentation/login_screen.dart';
+import 'package:recipe_pocket/features/folders/presentation/folders_screen.dart';
+import 'package:recipe_pocket/features/home/presentation/home_screen.dart';
+import 'package:recipe_pocket/features/home/presentation/main_shell_screen.dart';
+import 'package:recipe_pocket/features/settings/presentation/settings_screen.dart';
+
+/// アプリ内で使用するルートパス定数。
+class AppRoutes {
+  AppRoutes._();
+
+  static const String splash = '/splash';
+  static const String login = '/login';
+  static const String home = '/';
+  static const String folders = '/folders';
+  static const String settings = '/settings';
+}
+
+/// 認証状態ストリームの変化を `go_router` に通知するための ChangeNotifier。
+///
+/// `isLoading` と `isSignedIn` の組み合わせのみを select することで、
+/// トークン更新等による不要な `redirect` 再評価を防止する。
+class _AuthRouterRefreshNotifier extends ChangeNotifier {
+  _AuthRouterRefreshNotifier(Ref ref) {
+    ref.listen(
+      authStateChangesProvider.select(
+        (asyncUser) => (
+          isLoading: asyncUser.isLoading,
+          isSignedIn: asyncUser.value != null,
+        ),
+      ),
+      (_, _) => notifyListeners(),
+    );
+  }
+}
+
+/// 認証状態の初回読み込み中に表示するスプラッシュ画面。
+class _AuthLoadingScreen extends StatelessWidget {
+  const _AuthLoadingScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body: Center(
+        child: CircularProgressIndicator(),
+      ),
+    );
+  }
+}
+
+/// アプリ全体のルート定義と認証リダイレクト制御を提供する Provider。
+final appRouterProvider = Provider<GoRouter>((ref) {
+  final refreshNotifier = _AuthRouterRefreshNotifier(ref);
+  ref.onDispose(refreshNotifier.dispose);
+
+  return GoRouter(
+    initialLocation: AppRoutes.splash,
+    refreshListenable: refreshNotifier,
+    redirect: (context, state) {
+      final authState = ref.read(authStateChangesProvider);
+      final location = state.matchedLocation;
+
+      if (authState.isLoading) {
+        return location == AppRoutes.splash ? null : AppRoutes.splash;
+      }
+
+      final isSignedIn = authState.value != null;
+      final isLoginRoute = location == AppRoutes.login;
+      final isSplashRoute = location == AppRoutes.splash;
+
+      if (!isSignedIn) {
+        return isLoginRoute ? null : AppRoutes.login;
+      }
+      if (isLoginRoute || isSplashRoute) {
+        return AppRoutes.home;
+      }
+      return null;
+    },
+    routes: [
+      GoRoute(
+        path: AppRoutes.splash,
+        name: 'splash',
+        builder: (context, state) => const _AuthLoadingScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.login,
+        name: 'login',
+        builder: (context, state) => const LoginScreen(),
+      ),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) {
+          return MainShellScreen(navigationShell: navigationShell);
+        },
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.home,
+                name: 'home',
+                builder: (context, state) => const HomeScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.folders,
+                name: 'folders',
+                builder: (context, state) => const FoldersScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.settings,
+                name: 'settings',
+                builder: (context, state) => const SettingsScreen(),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ],
+  );
+});

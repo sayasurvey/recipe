@@ -1,0 +1,203 @@
+rules_version = '2';
+
+// Recipe Pocket の Cloud Firestore セキュリティルール（仕様書 5.2 / 5.3 準拠）
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function isNullableString(value, maxLength) {
+      return value == null || (value is string && value.size() <= maxLength);
+    }
+
+    function isNullableHttpsUrl(value, maxLength) {
+      return value == null
+        || (value is string
+          && value.size() <= maxLength
+          && value.matches('^https://.+'));
+    }
+
+    function isNullableWebUrl(value, maxLength) {
+      return value == null
+        || (value is string
+          && value.size() <= maxLength
+          && value.matches('^https?://.+'));
+    }
+
+    function isNonNegativeInt(value) {
+      return value is int && value >= 0;
+    }
+
+    function isValidYearMonth(value) {
+      return value is string
+        && value.matches('^(19|20)\\d{2}-(0[1-9]|1[0-2])$');
+    }
+
+    function isValidMonthlyAiUsage(usage) {
+      return usage is map
+        && usage.keys().hasAll([
+          'yearMonth',
+          'extractCount',
+          'imageGenCount',
+          'nutritionCount',
+        ])
+        && usage.keys().hasOnly([
+          'yearMonth',
+          'extractCount',
+          'imageGenCount',
+          'nutritionCount',
+        ])
+        && isValidYearMonth(usage.yearMonth)
+        && isNonNegativeInt(usage.extractCount)
+        && isNonNegativeInt(usage.imageGenCount)
+        && isNonNegativeInt(usage.nutritionCount);
+    }
+
+    // 初回作成時は全カウントを 0 に限定する
+    function isZeroMonthlyAiUsage(usage) {
+      return isValidMonthlyAiUsage(usage)
+        && usage.extractCount == 0
+        && usage.imageGenCount == 0
+        && usage.nutritionCount == 0;
+    }
+
+    // 同一月の更新ではカウントの減少（リセット改ざん）を禁止する
+    // NOTE: より厳格な運用を行う場合は Cloud Functions 側でのみ更新する構成へ移行する
+    function isValidMonthlyAiUsageUpdate() {
+      return !('monthlyAiUsage' in request.resource.data)
+        || (
+          isValidMonthlyAiUsage(request.resource.data.monthlyAiUsage)
+          && (
+            !('monthlyAiUsage' in resource.data)
+            || request.resource.data.monthlyAiUsage.yearMonth
+              != resource.data.monthlyAiUsage.yearMonth
+            || (
+              request.resource.data.monthlyAiUsage.extractCount
+                >= resource.data.monthlyAiUsage.extractCount
+              && request.resource.data.monthlyAiUsage.imageGenCount
+                >= resource.data.monthlyAiUsage.imageGenCount
+              && request.resource.data.monthlyAiUsage.nutritionCount
+                >= resource.data.monthlyAiUsage.nutritionCount
+            )
+          )
+        );
+    }
+
+    function isValidUserFields(data) {
+      return data.keys().hasOnly([
+          'displayName',
+          'email',
+          'photoUrl',
+          'monthlyAiUsage',
+          'createdAt',
+          'updatedAt',
+        ])
+        && (!('displayName' in data) || isNullableString(data.displayName, 100))
+        && (!('email' in data) || isNullableString(data.email, 254))
+        && (!('photoUrl' in data) || isNullableHttpsUrl(data.photoUrl, 2048))
+        && (!('monthlyAiUsage' in data) || isValidMonthlyAiUsage(data.monthlyAiUsage))
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // 既存ドキュメントに createdAt がある場合は変更禁止。
+    // 既存ドキュメントに createdAt が無い場合も、更新時の新規追加を禁止（または timestamp のみ許可）する。
+    function isCreatedAtUnchanged() {
+      return ('createdAt' in resource.data)
+        ? request.resource.data.createdAt == resource.data.createdAt
+        : !('createdAt' in request.resource.data);
+    }
+
+    function isValidRecipeFields(data) {
+      return data.keys().size() <= 40
+        && (!('title' in data) || isNullableString(data.title, 200))
+        && (!('ingredients' in data)
+          || (data.ingredients is list && data.ingredients.size() <= 200))
+        && (!('steps' in data)
+          || (data.steps is list && data.steps.size() <= 200))
+        && (!('notes' in data) || isNullableString(data.notes, 5000))
+        && (!('tasteMemo' in data) || isNullableString(data.tasteMemo, 5000))
+        && (!('imageUrl' in data) || isNullableHttpsUrl(data.imageUrl, 2048))
+        && (!('sourceUrl' in data) || isNullableWebUrl(data.sourceUrl, 2048))
+        && (!('sourceBookTitle' in data)
+          || isNullableString(data.sourceBookTitle, 200))
+        && (!('sourceBookPage' in data)
+          || isNullableString(data.sourceBookPage, 50))
+        && (!('folderIds' in data)
+          || (data.folderIds is list && data.folderIds.size() <= 50))
+        && (!('rating' in data)
+          || data.rating == null
+          || (data.rating is number && data.rating >= 0 && data.rating <= 5))
+        && (!('servings' in data)
+          || data.servings == null
+          || (data.servings is number && data.servings > 0 && data.servings <= 1000))
+        && (!('cookingTimeMinutes' in data)
+          || data.cookingTimeMinutes == null
+          || isNonNegativeInt(data.cookingTimeMinutes))
+        && (!('cookedCount' in data)
+          || data.cookedCount == null
+          || isNonNegativeInt(data.cookedCount))
+        && (!('isFavorite' in data)
+          || data.isFavorite == null
+          || data.isFavorite is bool)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidFolderFields(data) {
+      return data.keys().size() <= 20
+        && (!('name' in data) || isNullableString(data.name, 100))
+        && (!('iconName' in data) || isNullableString(data.iconName, 50))
+        && (!('colorHex' in data) || isNullableString(data.colorHex, 9))
+        && (!('sortOrder' in data)
+          || data.sortOrder == null
+          || isNonNegativeInt(data.sortOrder))
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // ユーザー自身のプロフィールと配下コレクションのみ読み書きを許可する
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasAll(['monthlyAiUsage', 'createdAt', 'updatedAt'])
+        && isValidUserFields(request.resource.data)
+        && isZeroMonthlyAiUsage(request.resource.data.monthlyAiUsage)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isOwner(uid)
+        && isValidUserFields(request.resource.data)
+        && isValidMonthlyAiUsageUpdate()
+        && isCreatedAtUnchanged()
+        && (!('updatedAt' in request.resource.data)
+          || request.resource.data.updatedAt == request.time);
+      allow delete: if isOwner(uid);
+
+      match /recipes/{recipeId} {
+        allow read, delete: if isOwner(uid);
+        allow create: if isOwner(uid)
+          && isValidRecipeFields(request.resource.data)
+          && (!('createdAt' in request.resource.data)
+            || request.resource.data.createdAt is timestamp);
+        allow update: if isOwner(uid)
+          && isValidRecipeFields(request.resource.data)
+          && isCreatedAtUnchanged();
+      }
+
+      match /folders/{folderId} {
+        allow read, delete: if isOwner(uid);
+        allow create: if isOwner(uid)
+          && isValidFolderFields(request.resource.data)
+          && (!('createdAt' in request.resource.data)
+            || request.resource.data.createdAt is timestamp);
+        allow update: if isOwner(uid)
+          && isValidFolderFields(request.resource.data)
+          && isCreatedAtUnchanged();
+      }
+    }
+
+    // 上記以外のパスはすべて拒否する
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -6,6 +6,9 @@ import 'package:recipe_pocket/features/auth/presentation/login_screen.dart';
 import 'package:recipe_pocket/features/folders/presentation/folders_screen.dart';
 import 'package:recipe_pocket/features/home/presentation/home_screen.dart';
 import 'package:recipe_pocket/features/home/presentation/main_shell_screen.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_detail_screen.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_form_screen.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
 import 'package:recipe_pocket/features/settings/presentation/settings_screen.dart';
 
 /// アプリ内で使用するルートパス定数。
@@ -17,6 +20,12 @@ class AppRoutes {
   static const String home = '/';
   static const String folders = '/folders';
   static const String settings = '/settings';
+  static const String recipeCreate = '/recipes/new';
+  static const String recipeDetail = '/recipes/:id';
+  static const String recipeEdit = '/recipes/:id/edit';
+
+  static String recipeDetailPath(String id) => '/recipes/$id';
+  static String recipeEditPath(String id) => '/recipes/$id/edit';
 }
 
 /// 認証状態ストリームの変化を `go_router` に通知するための ChangeNotifier。
@@ -47,6 +56,42 @@ class _AuthLoadingScreen extends StatelessWidget {
       body: Center(
         child: CircularProgressIndicator(),
       ),
+    );
+  }
+}
+
+/// 既存レシピを読み込んで編集画面に渡すラッパー。
+class _RecipeEditRouteScreen extends ConsumerWidget {
+  const _RecipeEditRouteScreen({required this.recipeId});
+
+  final String recipeId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final recipeAsync = ref.watch(recipeByIdProvider(recipeId));
+
+    return recipeAsync.when(
+      loading: () => Scaffold(
+        appBar: AppBar(title: const Text('レシピを編集')),
+        body: const Center(child: CircularProgressIndicator()),
+      ),
+      error: (_, _) => Scaffold(
+        appBar: AppBar(title: const Text('レシピを編集')),
+        body: const Center(
+          child: Text('レシピの読み込みに失敗しました。'),
+        ),
+      ),
+      data: (recipe) {
+        if (recipe == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('レシピを編集')),
+            body: const Center(
+              child: Text('レシピが見つかりませんでした。'),
+            ),
+          );
+        }
+        return RecipeFormScreen(initialRecipe: recipe);
+      },
     );
   }
 }
@@ -89,6 +134,25 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.login,
         name: 'login',
         builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.recipeCreate,
+        name: 'recipeCreate',
+        builder: (context, state) => const RecipeFormScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.recipeDetail,
+        name: 'recipeDetail',
+        builder: (context, state) => RecipeDetailScreen(
+          recipeId: state.pathParameters['id'] ?? '',
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.recipeEdit,
+        name: 'recipeEdit',
+        builder: (context, state) => _RecipeEditRouteScreen(
+          recipeId: state.pathParameters['id'] ?? '',
+        ),
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {

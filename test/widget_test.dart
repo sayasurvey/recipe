@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
 import 'package:recipe_pocket/main.dart';
 
 class _FakeUser extends Fake implements User {
@@ -66,6 +67,7 @@ void main() {
         overrides: [
           authStateChangesProvider.overrideWith((ref) => Stream.value(user)),
           currentAppUserProvider.overrideWith((ref) => Stream.value(null)),
+          recipesProvider.overrideWith((ref) => Stream.value(const [])),
         ],
         child: const RecipePocketApp(),
       ),

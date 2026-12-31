@@ -50,3 +50,22 @@ class AppTheme {
     );
   }
 }
+
+/// アプリ全体でスクロール端の伸縮（オーバースクロールエフェクト）やバウンスを無効化する。
+class NoStretchScrollBehavior extends MaterialScrollBehavior {
+  const NoStretchScrollBehavior();
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    return child;
+  }
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    return const ClampingScrollPhysics();
+  }
+}

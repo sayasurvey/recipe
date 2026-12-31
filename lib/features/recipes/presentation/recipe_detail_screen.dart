@@ -1,0 +1,439 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:recipe_pocket/core/router/app_router.dart';
+import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
+
+/// 登録済みレシピの内容を確認し、編集・削除へ遷移できる詳細画面。
+class RecipeDetailScreen extends ConsumerWidget {
+  const RecipeDetailScreen({super.key, required this.recipeId});
+
+  final String recipeId;
+
+  Future<void> _confirmAndDelete(
+    BuildContext context,
+    WidgetRef ref,
+    Recipe recipe,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('レシピを削除しますか？'),
+        content: Text('「${recipe.title}」を削除します。この操作は元に戻せません。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('削除'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !context.mounted) {
+      return;
+    }
+
+    final success = await ref
+        .read(recipeControllerProvider.notifier)
+        .deleteRecipe(recipe.id);
+    if (!context.mounted || !success) {
+      return;
+    }
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('レシピを削除しました。'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    context.go(AppRoutes.home);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.listenRecipeError(context);
+    final recipeAsync = ref.watch(recipeByIdProvider(recipeId));
+
+    return recipeAsync.when(
+      loading: () => Scaffold(
+        appBar: AppBar(),
+        body: const Center(child: CircularProgressIndicator()),
+      ),
+      error: (_, _) => Scaffold(
+        appBar: AppBar(title: const Text('レシピ詳細')),
+        body: const Center(child: Text('レシピの読み込みに失敗しました。')),
+      ),
+      data: (recipe) {
+        if (recipe == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('レシピ詳細')),
+            body: const Center(child: Text('レシピが見つかりませんでした。')),
+          );
+        }
+
+        return _RecipeDetailBody(
+          recipe: recipe,
+          onEdit: () => context.push(AppRoutes.recipeEditPath(recipe.id)),
+          onDelete: () => _confirmAndDelete(context, ref, recipe),
+        );
+      },
+    );
+  }
+}
+
+class _RecipeDetailBody extends StatelessWidget {
+  const _RecipeDetailBody({
+    required this.recipe,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final Recipe recipe;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('レシピ詳細'),
+        actions: [
+          IconButton(
+            tooltip: '編集',
+            onPressed: onEdit,
+            icon: const Icon(Icons.edit_outlined),
+          ),
+          IconButton(
+            tooltip: '削除',
+            onPressed: onDelete,
+            icon: const Icon(Icons.delete_outline_rounded),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        children: [
+          _buildHeroPlaceholder(colorScheme),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  recipe.title,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              if (recipe.isFavorite)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8, top: 4),
+                  child: Icon(
+                    Icons.favorite_rounded,
+                    color: colorScheme.primary,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _InfoChip(
+                icon: Icons.people_outline_rounded,
+                label: recipe.formattedServings,
+              ),
+              if (recipe.cookingTimeMinutes != null)
+                _InfoChip(
+                  icon: Icons.timer_outlined,
+                  label: '${recipe.cookingTimeMinutes}分',
+                ),
+              if (recipe.rating != null)
+                _InfoChip(
+                  icon: Icons.star_rounded,
+                  label: recipe.rating!.toStringAsFixed(1),
+                ),
+              _InfoChip(
+                icon: Icons.source_outlined,
+                label: recipe.sourceType.label,
+              ),
+            ],
+          ),
+          if (_hasSourceDetail) ...[
+            const SizedBox(height: 12),
+            Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    Icon(
+                      recipe.sourceType == RecipeSourceType.web
+                          ? Icons.link_rounded
+                          : Icons.menu_book_outlined,
+                      size: 18,
+                      color: colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        recipe.sourceType == RecipeSourceType.web
+                            ? recipe.sourceUrl!
+                            : [
+                                if (recipe.sourceBookTitle != null)
+                                  recipe.sourceBookTitle!,
+                                if (recipe.sourceBookPage != null)
+                                  recipe.sourceBookPage!,
+                              ].join(' / '),
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          _DetailSection(
+            title: '材料（${recipe.formattedServings}）',
+            child: recipe.ingredients.isEmpty
+                ? Text(
+                    '材料は登録されていません。',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  )
+                : Column(
+                    children: [
+                      for (final ingredient in recipe.ingredients)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (ingredient.group != null)
+                                      Text(
+                                        '【${ingredient.group}】',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: colorScheme.primary,
+                                            ),
+                                      ),
+                                    Text(
+                                      ingredient.name,
+                                      style: theme.textTheme.bodyLarge,
+                                    ),
+                                    if (ingredient.note != null)
+                                      Text(
+                                        ingredient.note!,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color:
+                                                  colorScheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Text(
+                                '${ingredient.amount}${ingredient.unit}',
+                                style: theme.textTheme.bodyLarge?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+          const SizedBox(height: 16),
+          _DetailSection(
+            title: '調理手順',
+            child: recipe.steps.isEmpty
+                ? Text(
+                    '手順は登録されていません。',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  )
+                : Column(
+                    children: [
+                      for (final step in recipe.steps)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              CircleAvatar(
+                                radius: 13,
+                                backgroundColor: colorScheme.primaryContainer,
+                                child: Text(
+                                  '${step.order}',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: colorScheme.primary,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      step.instruction,
+                                      style: theme.textTheme.bodyLarge,
+                                    ),
+                                    if (step.note != null) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        step.note!,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color:
+                                                  colorScheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+          if (recipe.tasteMemo != null || recipe.notes != null) ...[
+            const SizedBox(height: 16),
+            _DetailSection(
+              title: 'メモ',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (recipe.tasteMemo != null) ...[
+                    Text('味のメモ・感想', style: theme.textTheme.labelLarge),
+                    const SizedBox(height: 4),
+                    Text(recipe.tasteMemo!, style: theme.textTheme.bodyMedium),
+                  ],
+                  if (recipe.tasteMemo != null && recipe.notes != null)
+                    const SizedBox(height: 12),
+                  if (recipe.notes != null) ...[
+                    Text('備考', style: theme.textTheme.labelLarge),
+                    const SizedBox(height: 4),
+                    Text(recipe.notes!, style: theme.textTheme.bodyMedium),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  bool get _hasSourceDetail {
+    if (recipe.sourceType == RecipeSourceType.web) {
+      return recipe.sourceUrl != null && recipe.sourceUrl!.isNotEmpty;
+    }
+    if (recipe.sourceType == RecipeSourceType.book) {
+      return recipe.sourceBookTitle != null || recipe.sourceBookPage != null;
+    }
+    return false;
+  }
+
+  Widget _buildHeroPlaceholder(ColorScheme colorScheme) {
+    return Container(
+      height: 180,
+      decoration: BoxDecoration(
+        color: colorScheme.primaryContainer.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Center(
+        child: Icon(
+          Icons.restaurant_menu_rounded,
+          size: 56,
+          color: colorScheme.primary.withValues(alpha: 0.8),
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoChip extends StatelessWidget {
+  const _InfoChip({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: colorScheme.primary),
+          const SizedBox(width: 4),
+          Text(label),
+        ],
+      ),
+    );
+  }
+}
+
+class _DetailSection extends StatelessWidget {
+  const _DetailSection({required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 10),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+}

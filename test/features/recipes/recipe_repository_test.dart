@@ -47,20 +47,44 @@ class _FakeQuerySnapshot extends Fake
 }
 
 class _FakeQuery extends Fake implements Query<Map<String, dynamic>> {
-  _FakeQuery(this.path, this._store, {this.limitValue});
+  _FakeQuery(
+    this.path,
+    this._store, {
+    this.limitValue,
+    this.orderByField,
+    this.descending = false,
+    this.errorToThrow,
+  });
 
   final String path;
   final Map<String, Map<String, dynamic>> _store;
   final int? limitValue;
+  final String? orderByField;
+  final bool descending;
+  final Object? errorToThrow;
 
   @override
   Query<Map<String, dynamic>> orderBy(Object field, {bool descending = false}) {
-    return this;
+    return _FakeQuery(
+      path,
+      _store,
+      limitValue: limitValue,
+      orderByField: field.toString(),
+      descending: descending,
+      errorToThrow: errorToThrow,
+    );
   }
 
   @override
   Query<Map<String, dynamic>> limit(int limit) {
-    return _FakeQuery(path, _store, limitValue: limit);
+    return _FakeQuery(
+      path,
+      _store,
+      limitValue: limit,
+      orderByField: orderByField,
+      descending: descending,
+      errorToThrow: errorToThrow,
+    );
   }
 
   @override
@@ -68,9 +92,27 @@ class _FakeQuery extends Fake implements Query<Map<String, dynamic>> {
     bool includeMetadataChanges = false,
     ListenSource source = ListenSource.defaultSource,
   }) {
+    if (errorToThrow != null) {
+      return Stream.error(errorToThrow!);
+    }
     final matching = _store.entries
         .where((e) => e.key.startsWith('$path/'))
         .toList();
+    if (orderByField != null) {
+      matching.sort((a, b) {
+        final av = a.value[orderByField!];
+        final bv = b.value[orderByField!];
+        int cmp;
+        if (av is Timestamp && bv is Timestamp) {
+          cmp = av.compareTo(bv);
+        } else if (av is Comparable && bv is Comparable) {
+          cmp = av.compareTo(bv);
+        } else {
+          cmp = 0;
+        }
+        return descending ? -cmp : cmp;
+      });
+    }
     final limited = limitValue != null
         ? matching.take(limitValue!).toList()
         : matching;
@@ -109,6 +151,9 @@ class _FakeDocumentReference extends Fake
     bool includeMetadataChanges = false,
     ListenSource source = ListenSource.defaultSource,
   }) {
+    if (errorToThrow != null) {
+      return Stream.error(errorToThrow!);
+    }
     return Stream.value(_FakeDocumentSnapshot(id, _store[path]));
   }
 
@@ -172,7 +217,13 @@ class _FakeCollectionReference extends Fake
 
   @override
   Query<Map<String, dynamic>> orderBy(Object field, {bool descending = false}) {
-    return _FakeQuery(path, _store);
+    return _FakeQuery(
+      path,
+      _store,
+      orderByField: field.toString(),
+      descending: descending,
+      errorToThrow: errorToThrow,
+    );
   }
 }
 
@@ -260,29 +311,88 @@ void main() {
     expect(saved['updatedAt'], isA<FieldValue>());
   });
 
-  test('updateRecipe は ID が空の場合に RecipeFailure を投げる', () async {
-    const invalid = Recipe(id: '', title: 'テスト');
-    expect(
-      () => repository.updateRecipe('user_1', invalid),
-      throwsA(isA<RecipeFailure>()),
+  test('updateRecipe は ID が空または不正セグメントの場合に RecipeFailure を投げる', () async {
+    for (final badId in ['', 'a/b', '.', '..']) {
+      final invalid = Recipe(id: badId, title: 'テスト');
+      expect(
+        () => repository.updateRecipe('user_1', invalid),
+        throwsA(isA<RecipeFailure>()),
+      );
+    }
+  });
+
+  test('deleteRecipe / watchRecipe は ID が空または不正セグメントの場合に RecipeFailure を返す', () async {
+    for (final badId in ['', 'a/b', '.', '..']) {
+      await expectLater(
+        repository.deleteRecipe('user_1', badId),
+        throwsA(isA<RecipeFailure>()),
+      );
+      await expectLater(
+        repository.watchRecipe('user_1', badId),
+        emitsError(isA<RecipeFailure>()),
+      );
+    }
+  });
+
+  test('各メソッドは uid が空または不正セグメントの場合に RecipeFailure を返す', () async {
+    for (final badUid in ['', 'u/1', '.', '..']) {
+      await expectLater(
+        repository.watchRecipes(badUid),
+        emitsError(isA<RecipeFailure>()),
+      );
+      await expectLater(
+        repository.watchRecipe(badUid, 'r1'),
+        emitsError(isA<RecipeFailure>()),
+      );
+      await expectLater(
+        repository.createRecipe(badUid, const Recipe(id: '', title: 'テスト')),
+        throwsA(isA<RecipeFailure>()),
+      );
+      await expectLater(
+        repository.updateRecipe(badUid, const Recipe(id: 'r1', title: 'テスト')),
+        throwsA(isA<RecipeFailure>()),
+      );
+      await expectLater(
+        repository.deleteRecipe(badUid, 'r1'),
+        throwsA(isA<RecipeFailure>()),
+      );
+    }
+  });
+
+  test('updateRecipe は存在しないドキュメント更新時に not-found の RecipeFailure を投げる', () async {
+    await expectLater(
+      repository.updateRecipe('user_1', const Recipe(id: 'missing', title: 'テスト')),
+      throwsA(
+        isA<RecipeFailure>().having((e) => e.code, 'code', 'not-found'),
+      ),
     );
   });
 
-  test('watchRecipes と watchRecipe でドキュメントを購読できる', () async {
+  test('watchRecipes と watchRecipe でドキュメントを更新日時降順で購読できる', () async {
     fakeFirestore.store['users/user_1/recipes/r1'] = {
       'id': 'r1',
       'title': '肉じゃが',
+      'updatedAt': Timestamp.fromDate(DateTime(2026, 12, 1)),
     };
     fakeFirestore.store['users/user_1/recipes/r2'] = {
       'id': 'r2',
       'title': '筑前煮',
+      'updatedAt': Timestamp.fromDate(DateTime(2026, 12, 20)),
+    };
+    fakeFirestore.store['users/user_1/recipes/r3'] = {
+      'id': 'r3',
+      'title': '豚汁',
+      'updatedAt': Timestamp.fromDate(DateTime(2026, 12, 10)),
     };
 
     final list = await repository.watchRecipes('user_1').first;
-    expect(list.length, 2);
+    expect(list.map((r) => r.id).toList(), ['r2', 'r3', 'r1']);
+
+    final unlimited = await repository.watchRecipes('user_1', limit: null).first;
+    expect(unlimited.length, 3);
 
     final limited = await repository.watchRecipes('user_1', limit: 1).first;
-    expect(limited.length, 1);
+    expect(limited.map((r) => r.id).toList(), ['r2']);
 
     final single = await repository.watchRecipe('user_1', 'r1').first;
     expect(single?.title, '肉じゃが');
@@ -385,6 +495,66 @@ void main() {
         );
       }
     });
+
+    test('updateRecipe もバリデーション異常系で RecipeFailure を投げる', () async {
+      final invalidCases = [
+        const Recipe(id: 'r1', title: '   '),
+        const Recipe(
+          id: 'r1',
+          title: 'URL異常',
+          sourceType: RecipeSourceType.web,
+          sourceUrl: 'javascript:alert(1)',
+        ),
+        const Recipe(id: 'r1', title: '人数異常', servings: 0),
+        const Recipe(id: 'r1', title: '調理時間異常', cookingTimeMinutes: -1),
+        const Recipe(id: 'r1', title: '評価異常', rating: 6),
+        Recipe(
+          id: 'r1',
+          title: 'メモ超過',
+          notes: 'a' * (Recipe.maxNotesLength + 1),
+        ),
+      ];
+
+      for (final invalid in invalidCases) {
+        await expectLater(
+          repository.updateRecipe('user_1', invalid),
+          throwsA(isA<RecipeFailure>()),
+        );
+      }
+    });
+  });
+
+  group('ストリームエラー伝播', () {
+    test('watchRecipes / watchRecipe は Firestore ストリームエラーをそのまま伝播する', () async {
+      final error = FirebaseException(
+        plugin: 'cloud_firestore',
+        code: 'permission-denied',
+      );
+      final errorRepo = RecipeRepository(
+        firestore: _FakeFirestore(errorToThrow: error),
+      );
+
+      await expectLater(
+        errorRepo.watchRecipes('user_1'),
+        emitsError(
+          isA<FirebaseException>().having(
+            (e) => e.code,
+            'code',
+            'permission-denied',
+          ),
+        ),
+      );
+      await expectLater(
+        errorRepo.watchRecipe('user_1', 'r1'),
+        emitsError(
+          isA<FirebaseException>().having(
+            (e) => e.code,
+            'code',
+            'permission-denied',
+          ),
+        ),
+      );
+    });
   });
 
   group('FirebaseException の変換', () {
@@ -414,6 +584,66 @@ void main() {
           ),
         );
       }
+    });
+    test('updateRecipe / deleteRecipe の FirebaseException と予期しない例外を変換する', () async {
+      final permissionRepo = RecipeRepository(
+        firestore: _FakeFirestore(
+          errorToThrow: FirebaseException(
+            plugin: 'cloud_firestore',
+            code: 'permission-denied',
+          ),
+        ),
+      );
+      await expectLater(
+        permissionRepo.updateRecipe(
+          'user_1',
+          const Recipe(id: 'r1', title: 'テスト'),
+        ),
+        throwsA(
+          isA<RecipeFailure>().having(
+            (e) => e.code,
+            'code',
+            'permission-denied',
+          ),
+        ),
+      );
+      await expectLater(
+        permissionRepo.deleteRecipe('user_1', 'r1'),
+        throwsA(
+          isA<RecipeFailure>().having(
+            (e) => e.code,
+            'code',
+            'permission-denied',
+          ),
+        ),
+      );
+
+      final unexpectedRepo = RecipeRepository(
+        firestore: _FakeFirestore(errorToThrow: StateError('boom')),
+      );
+      await expectLater(
+        unexpectedRepo.updateRecipe(
+          'user_1',
+          const Recipe(id: 'r1', title: 'テスト'),
+        ),
+        throwsA(
+          isA<RecipeFailure>().having(
+            (e) => e.message,
+            'message',
+            'レシピの更新に失敗しました。時間をおいて再試行してください。',
+          ),
+        ),
+      );
+      await expectLater(
+        unexpectedRepo.deleteRecipe('user_1', 'r1'),
+        throwsA(
+          isA<RecipeFailure>().having(
+            (e) => e.message,
+            'message',
+            'レシピの削除に失敗しました。時間をおいて再試行してください。',
+          ),
+        ),
+      );
     });
   });
 }

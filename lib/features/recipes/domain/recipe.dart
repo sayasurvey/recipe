@@ -201,7 +201,8 @@ class Recipe {
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
-  /// firestore.rules の上限値と一致させたバリデーション用定数。
+  /// `firestore.rules`（`isValidRecipeFields` 等）の上限値と一致させたバリデーション用定数。
+  /// 変更時は `firestore.rules` および Firestore Rules テストの境界値も必ず同時更新すること。
   static const int maxTitleLength = 200;
   static const int maxIngredients = 200;
   static const int maxIngredientNameLength = 200;
@@ -216,6 +217,7 @@ class Recipe {
   static const int maxBookPageLength = 50;
   static const int maxFolderIds = 50;
   static const double maxServings = 1000;
+  static const int maxCookingTimeMinutes = 10080;
 
   factory Recipe.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data() ?? <String, dynamic>{};
@@ -226,6 +228,18 @@ class Recipe {
     final rawIngredients = data['ingredients'] as List<dynamic>? ?? const [];
     final rawSteps = data['steps'] as List<dynamic>? ?? const [];
     final rawFolderIds = data['folderIds'] as List<dynamic>? ?? const [];
+
+    final parsedSteps = [
+      for (var i = 0; i < rawSteps.length; i++)
+        if (rawSteps[i] is Map<String, dynamic>)
+          RecipeStep.fromMap(
+            rawSteps[i] as Map<String, dynamic>,
+            fallbackOrder: i + 1,
+          ),
+    ];
+    if (!_isSortedSteps(parsedSteps)) {
+      parsedSteps.sort((a, b) => a.order.compareTo(b.order));
+    }
 
     return Recipe(
       id: id,
@@ -248,14 +262,7 @@ class Recipe {
               fallbackId: 'ing_${i + 1}',
             ),
       ],
-      steps: [
-        for (var i = 0; i < rawSteps.length; i++)
-          if (rawSteps[i] is Map<String, dynamic>)
-            RecipeStep.fromMap(
-              rawSteps[i] as Map<String, dynamic>,
-              fallbackOrder: i + 1,
-            ),
-      ]..sort((a, b) => a.order.compareTo(b.order)),
+      steps: parsedSteps,
       notes: _nullableTrimmed(data['notes'] as String?),
       rating: (data['rating'] as num?)?.toDouble(),
       tasteMemo: _nullableTrimmed(data['tasteMemo'] as String?),
@@ -268,22 +275,14 @@ class Recipe {
     );
   }
 
-  /// Firestore 書き込み用の Map に変換する。
-  ///
-  /// [createdAt] / [updatedAt] はリポジトリ側でサーバータイムスタンプを付与するため、
-  /// ここでは含めない。
-  Map<String, dynamic> toFirestoreMap() {
+  /// `toFirestoreMap` と `toEditableFirestoreMap` で共通する編集可能フィールドを生成する。
+  Map<String, dynamic> _toCommonFirestoreFields() {
     final normalizedServings = servings == servings.roundToDouble()
         ? servings.toInt()
         : servings;
 
     return {
-      'id': id,
       'title': title.trim(),
-      'imageUrl': _nullableTrimmed(imageUrl),
-      'imageStoragePath': _nullableTrimmed(imageStoragePath),
-      'imageSource': imageSource.value,
-      'imagePrompt': _nullableTrimmed(imagePrompt),
       'sourceType': sourceType.value,
       'sourceUrl': sourceType == RecipeSourceType.web
           ? _nullableTrimmed(sourceUrl)
@@ -304,10 +303,25 @@ class Recipe {
       'notes': _nullableTrimmed(notes),
       'rating': rating,
       'tasteMemo': _nullableTrimmed(tasteMemo),
+      'isFavorite': isFavorite,
+    };
+  }
+
+  /// Firestore 書き込み用の Map に変換する。
+  ///
+  /// [createdAt] / [updatedAt] はリポジトリ側でサーバータイムスタンプを付与するため、
+  /// ここでは含めない。
+  Map<String, dynamic> toFirestoreMap() {
+    return {
+      'id': id,
+      'imageUrl': _nullableTrimmed(imageUrl),
+      'imageStoragePath': _nullableTrimmed(imageStoragePath),
+      'imageSource': imageSource.value,
+      'imagePrompt': _nullableTrimmed(imagePrompt),
+      ..._toCommonFirestoreFields(),
       'cookedCount': cookedCount,
       'lastCookedAt':
           lastCookedAt != null ? Timestamp.fromDate(lastCookedAt!) : null,
-      'isFavorite': isFavorite,
       'folderIds': folderIds,
     };
   }
@@ -317,34 +331,7 @@ class Recipe {
   /// 他端末や別機能で更新され得る `cookedCount` / `lastCookedAt` / `folderIds` /
   /// `imageUrl` 等を上書きしない（Lost Update 防止）。
   Map<String, dynamic> toEditableFirestoreMap() {
-    final normalizedServings = servings == servings.roundToDouble()
-        ? servings.toInt()
-        : servings;
-
-    return {
-      'title': title.trim(),
-      'sourceType': sourceType.value,
-      'sourceUrl': sourceType == RecipeSourceType.web
-          ? _nullableTrimmed(sourceUrl)
-          : null,
-      'sourceBookTitle': sourceType == RecipeSourceType.book
-          ? _nullableTrimmed(sourceBookTitle)
-          : null,
-      'sourceBookPage': sourceType == RecipeSourceType.book
-          ? _nullableTrimmed(sourceBookPage)
-          : null,
-      'servings': normalizedServings,
-      'cookingTimeMinutes': cookingTimeMinutes,
-      'ingredients': ingredients.map((e) => e.toMap()).toList(growable: false),
-      'steps': [
-        for (var i = 0; i < steps.length; i++)
-          steps[i].copyWith(order: i + 1).toMap(),
-      ],
-      'notes': _nullableTrimmed(notes),
-      'rating': rating,
-      'tasteMemo': _nullableTrimmed(tasteMemo),
-      'isFavorite': isFavorite,
-    };
+    return _toCommonFirestoreFields();
   }
 
   /// 人数の表示用文字列（整数なら小数点を省略する）。
@@ -503,4 +490,13 @@ DateTime? _toDateTime(Object? value) {
     return value;
   }
   return null;
+}
+
+bool _isSortedSteps(List<RecipeStep> steps) {
+  for (var i = 1; i < steps.length; i++) {
+    if (steps[i - 1].order > steps[i].order) {
+      return false;
+    }
+  }
+  return true;
 }

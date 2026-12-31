@@ -1,0 +1,396 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import {
+  deleteDoc,
+  doc,
+  getDoc,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+} from 'firebase/firestore';
+
+const RULES_PATH = path.resolve(import.meta.dirname, '../../firestore.rules');
+const PROJECT_ID = 'recipe-pocket-rules-test';
+
+let testEnv;
+
+function validRecipeData(overrides = {}) {
+  return {
+    id: 'r1',
+    title: '親子丼',
+    sourceType: 'manual',
+    sourceUrl: null,
+    sourceBookTitle: null,
+    sourceBookPage: null,
+    servings: 2,
+    cookingTimeMinutes: 20,
+    ingredients: [{ id: 'ing_1', name: '鶏もも肉', amount: '200g' }],
+    steps: [{ order: 1, instruction: '鶏肉を切る', note: '一口大' }],
+    notes: 'メモ',
+    rating: 4,
+    tasteMemo: 'おいしい',
+    cookedCount: 0,
+    lastCookedAt: null,
+    isFavorite: false,
+    folderIds: ['f1'],
+    imageSource: 'none',
+    imageUrl: null,
+    imageStoragePath: null,
+    imagePrompt: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...overrides,
+  };
+}
+
+describe('Firestore Security Rules', () => {
+  before(async () => {
+    testEnv = await initializeTestEnvironment({
+      projectId: PROJECT_ID,
+      firestore: {
+        rules: fs.readFileSync(RULES_PATH, 'utf8'),
+      },
+    });
+  });
+
+  beforeEach(async () => {
+    await testEnv.clearFirestore();
+  });
+
+  after(async () => {
+    await testEnv?.cleanup();
+  });
+
+  describe('認証・オーナー認可', () => {
+    it('未認証ユーザーは読み書きできない', async () => {
+      const db = testEnv.unauthenticatedContext().firestore();
+      const recipeRef = doc(db, 'users/alice/recipes/r1');
+      await assertFails(getDoc(recipeRef));
+      await assertFails(setDoc(recipeRef, validRecipeData()));
+      await assertFails(deleteDoc(recipeRef));
+    });
+
+    it('別ユーザーのデータは読み書き・削除できない', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(
+          doc(ctx.firestore(), 'users/alice/recipes/r1'),
+          validRecipeData({
+            createdAt: Timestamp.fromDate(new Date('2026-12-01T00:00:00Z')),
+            updatedAt: Timestamp.fromDate(new Date('2026-12-01T00:00:00Z')),
+          }),
+        );
+      });
+
+      const bobDb = testEnv.authenticatedContext('bob').firestore();
+      const aliceRecipeRef = doc(bobDb, 'users/alice/recipes/r1');
+      await assertFails(getDoc(aliceRecipeRef));
+      await assertFails(
+        updateDoc(aliceRecipeRef, {
+          title: '改ざん',
+          updatedAt: serverTimestamp(),
+        }),
+      );
+      await assertFails(deleteDoc(aliceRecipeRef));
+    });
+
+    it('定義外コレクション・パスへの読み書きは拒否される', async () => {
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const unknownRef = doc(db, 'other/doc1');
+      await assertFails(getDoc(unknownRef));
+      await assertFails(setDoc(unknownRef, { foo: 'bar' }));
+    });
+  });
+
+  describe('recipes create', () => {
+    it('正常なレシピを作成できる', async () => {
+      const db = testEnv.authenticatedContext('alice').firestore();
+      await assertSucceeds(
+        setDoc(doc(db, 'users/alice/recipes/r1'), validRecipeData()),
+      );
+    });
+
+    it('id と recipeId が不一致の場合は拒否される', async () => {
+      const db = testEnv.authenticatedContext('alice').firestore();
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/r1'),
+          validRecipeData({ id: 'different' }),
+        ),
+      );
+    });
+
+    it('createdAt / updatedAt が serverTimestamp でない場合は拒否される', async () => {
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const past = Timestamp.fromDate(new Date('2026-01-01T00:00:00Z'));
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/r1'),
+          validRecipeData({ createdAt: past }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/r1'),
+          validRecipeData({ updatedAt: past }),
+        ),
+      );
+    });
+
+    it('必須フィールド欠落・想定外キーは拒否される', async () => {
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const noTitle = validRecipeData();
+      delete noTitle.title;
+      await assertFails(setDoc(doc(db, 'users/alice/recipes/r1'), noTitle));
+
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/r2'),
+          validRecipeData({ id: 'r2', extraField: 'nope' }),
+        ),
+      );
+    });
+
+    it('文字数・数値・配列件数の境界値を正しく検証する', async () => {
+      const db = testEnv.authenticatedContext('alice').firestore();
+
+      // タイトル 200 文字 OK / 201 文字 NG
+      await assertSucceeds(
+        setDoc(
+          doc(db, 'users/alice/recipes/t_ok'),
+          validRecipeData({ id: 't_ok', title: 'a'.repeat(200) }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/t_ng'),
+          validRecipeData({ id: 't_ng', title: 'a'.repeat(201) }),
+        ),
+      );
+
+      // sourceType / imageSource
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/st_ng'),
+          validRecipeData({ id: 'st_ng', sourceType: 'invalid' }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/is_ng'),
+          validRecipeData({ id: 'is_ng', imageSource: 'invalid' }),
+        ),
+      );
+
+      // sourceUrl（http/https OK、javascript:・改行入り・空白入りは NG）
+      await assertSucceeds(
+        setDoc(
+          doc(db, 'users/alice/recipes/url_ok'),
+          validRecipeData({
+            id: 'url_ok',
+            sourceType: 'web',
+            sourceUrl: 'https://example.com/recipe?id=1#top',
+          }),
+        ),
+      );
+      for (const badUrl of [
+        'javascript:alert(1)',
+        'https://example.com/a b',
+        'https://example.com/a\nb',
+        'https://',
+      ]) {
+        await assertFails(
+          setDoc(
+            doc(db, 'users/alice/recipes/url_ng'),
+            validRecipeData({
+              id: 'url_ng',
+              sourceType: 'web',
+              sourceUrl: badUrl,
+            }),
+          ),
+        );
+      }
+
+      // rating 0 / 5 OK、-0.1 / 5.1 NG
+      await assertSucceeds(
+        setDoc(
+          doc(db, 'users/alice/recipes/rt_ok'),
+          validRecipeData({ id: 'rt_ok', rating: 5 }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/rt_ng1'),
+          validRecipeData({ id: 'rt_ng1', rating: -0.1 }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/rt_ng2'),
+          validRecipeData({ id: 'rt_ng2', rating: 5.1 }),
+        ),
+      );
+
+      // servings 1000 OK / 0, 1001 NG
+      await assertSucceeds(
+        setDoc(
+          doc(db, 'users/alice/recipes/sv_ok'),
+          validRecipeData({ id: 'sv_ok', servings: 1000 }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/sv_ng1'),
+          validRecipeData({ id: 'sv_ng1', servings: 0 }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/sv_ng2'),
+          validRecipeData({ id: 'sv_ng2', servings: 1001 }),
+        ),
+      );
+
+      // cookingTimeMinutes 10080 OK / -1, 10081 NG
+      await assertSucceeds(
+        setDoc(
+          doc(db, 'users/alice/recipes/ct_ok'),
+          validRecipeData({ id: 'ct_ok', cookingTimeMinutes: 10080 }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/ct_ng1'),
+          validRecipeData({ id: 'ct_ng1', cookingTimeMinutes: -1 }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/ct_ng2'),
+          validRecipeData({ id: 'ct_ng2', cookingTimeMinutes: 10081 }),
+        ),
+      );
+
+      // 配列上限（ingredients 200 OK / 201 NG、folderIds 50 OK / 51 NG）
+      await assertSucceeds(
+        setDoc(
+          doc(db, 'users/alice/recipes/ing_ok'),
+          validRecipeData({
+            id: 'ing_ok',
+            ingredients: Array.from({ length: 200 }, (_, i) => ({
+              id: `ing_${i}`,
+              name: `材料${i}`,
+              amount: '1',
+            })),
+          }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/ing_ng'),
+          validRecipeData({
+            id: 'ing_ng',
+            ingredients: Array.from({ length: 201 }, (_, i) => ({
+              id: `ing_${i}`,
+              name: `材料${i}`,
+              amount: '1',
+            })),
+          }),
+        ),
+      );
+      await assertSucceeds(
+        setDoc(
+          doc(db, 'users/alice/recipes/fld_ok'),
+          validRecipeData({
+            id: 'fld_ok',
+            folderIds: Array.from({ length: 50 }, (_, i) => `f_${i}`),
+          }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/recipes/fld_ng'),
+          validRecipeData({
+            id: 'fld_ng',
+            folderIds: Array.from({ length: 51 }, (_, i) => `f_${i}`),
+          }),
+        ),
+      );
+    });
+  });
+
+  describe('recipes update / delete', () => {
+    it('createdAt を維持し updatedAt に serverTimestamp を使えば更新・削除できる', async () => {
+      const initialTime = Timestamp.fromDate(new Date('2026-12-01T00:00:00Z'));
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(
+          doc(ctx.firestore(), 'users/alice/recipes/r1'),
+          validRecipeData({
+            createdAt: initialTime,
+            updatedAt: initialTime,
+          }),
+        );
+      });
+
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const ref = doc(db, 'users/alice/recipes/r1');
+      await assertSucceeds(
+        updateDoc(ref, { title: '更新後タイトル', updatedAt: serverTimestamp() }),
+      );
+      await assertSucceeds(deleteDoc(ref));
+    });
+
+    it('createdAt の変更や後付け、updatedAt 未指定は拒否される', async () => {
+      const initialTime = Timestamp.fromDate(new Date('2026-12-01T00:00:00Z'));
+      const otherTime = Timestamp.fromDate(new Date('2026-12-02T00:00:00Z'));
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const adminDb = ctx.firestore();
+        await setDoc(
+          doc(adminDb, 'users/alice/recipes/with_created'),
+          validRecipeData({
+            id: 'with_created',
+            createdAt: initialTime,
+            updatedAt: initialTime,
+          }),
+        );
+        const noCreated = validRecipeData({
+          id: 'no_created',
+          updatedAt: initialTime,
+        });
+        delete noCreated.createdAt;
+        await setDoc(
+          doc(adminDb, 'users/alice/recipes/no_created'),
+          noCreated,
+        );
+      });
+
+      const db = testEnv.authenticatedContext('alice').firestore();
+      await assertFails(
+        updateDoc(doc(db, 'users/alice/recipes/with_created'), {
+          title: '変更',
+          createdAt: otherTime,
+          updatedAt: serverTimestamp(),
+        }),
+      );
+      await assertFails(
+        updateDoc(doc(db, 'users/alice/recipes/no_created'), {
+          title: '後付け',
+          createdAt: otherTime,
+          updatedAt: serverTimestamp(),
+        }),
+      );
+      await assertFails(
+        updateDoc(doc(db, 'users/alice/recipes/with_created'), {
+          title: 'updatedAt無し',
+        }),
+      );
+    });
+  });
+});

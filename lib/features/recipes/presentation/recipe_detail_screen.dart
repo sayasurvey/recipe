@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
+import 'package:recipe_pocket/features/recipes/presentation/widgets/recipe_rating_stars.dart';
 
 /// 登録済みレシピの内容を確認し、編集・削除へ遷移できる詳細画面。
 class RecipeDetailScreen extends ConsumerStatefulWidget {
@@ -215,6 +216,8 @@ class _RecipeDetailBody extends StatelessWidget {
                           ),
                           const SizedBox(width: 8),
                           Expanded(
+                            // NOTE: 将来 sourceUrl をタップして外部ブラウザで開く機能を追加する際は、
+                            // RecipeValidator.validateWebUrl と同様に http / https スキームのみ許可すること。
                             child: Text(
                               recipe.sourceType == RecipeSourceType.web
                                   ? recipe.sourceUrl!
@@ -477,30 +480,16 @@ class _RatingChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final filledStars = rating.round().clamp(0, 5);
-    return Semantics(
-      label: '評価 $filledStars',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var star = 1; star <= 5; star++)
-              Icon(
-                star <= filledStars
-                    ? Icons.star_rounded
-                    : Icons.star_border_rounded,
-                size: 16,
-                color: star <= filledStars
-                    ? Colors.amber.shade700
-                    : colorScheme.outline,
-              ),
-          ],
-        ),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: RecipeRatingStars(
+        rating: rating,
+        size: 16,
+        showEmptyStars: true,
       ),
     );
   }

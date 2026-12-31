@@ -44,16 +44,37 @@ class RecipeValidator {
       return null;
     }
     final parsed = int.tryParse(trimmed);
-    if (parsed == null || parsed < 0) {
-      return '0以上で入力';
+    if (parsed == null || parsed < 0 || parsed > Recipe.maxCookingTimeMinutes) {
+      return '0〜${Recipe.maxCookingTimeMinutes}分で入力';
     }
     return null;
   }
 
   /// 調理時間（数値）のバリデーション。
   static String? validateCookingTime(int? minutes) {
-    if (minutes != null && minutes < 0) {
-      return '調理時間は0分以上で入力してください。';
+    if (minutes != null &&
+        (minutes < 0 || minutes > Recipe.maxCookingTimeMinutes)) {
+      return '調理時間は0〜${Recipe.maxCookingTimeMinutes}分の範囲で入力してください。';
+    }
+    return null;
+  }
+
+  /// 材料行の入力整合性を検証する（分量のみ入力で材料名が空の行を検出）。
+  static String? validateIngredientRowCompleteness({
+    required bool hasUnnamedIngredient,
+  }) {
+    if (hasUnnamedIngredient) {
+      return '分量を入力した材料には材料名も入力してください。';
+    }
+    return null;
+  }
+
+  /// 調理手順行の入力整合性を検証する（コツメモのみ入力で手順本文が空の行を検出）。
+  static String? validateStepRowCompleteness({
+    required bool hasEmptyStepInstruction,
+  }) {
+    if (hasEmptyStepInstruction) {
+      return 'コツメモを入力した手順には手順テキストも入力してください。';
     }
     return null;
   }

@@ -178,7 +178,7 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
 
-    expect(find.text('分量を入力した材料には材料名も入力してください。'), findsOneWidget);
+    expect(find.text('1番目の材料：分量を入力した材料には材料名も入力してください。'), findsOneWidget);
     expect(fakeRepository.createdRecipe, isNull);
   });
 
@@ -293,9 +293,561 @@ void main() {
     await tester.pump();
     expect(callCount, 1);
 
+    // 送信中に2回目をタップしても二重送信されないことを確認
+    await tester.tap(find.text('レシピを登録'), warnIfMissed: false);
+    await tester.pump();
+    expect(callCount, 1);
+
     completer.completeError(const RecipeFailure('サーバーエラー'));
     await tester.pumpAndSettle();
 
     expect(find.text('サーバーエラー'), findsOneWidget);
+  });
+
+  testWidgets('コツメモのみ入力した手順がある場合はエラーを表示し保存しない', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    await tester.pumpWidget(_buildTestApp(repository: fakeRepository));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'レシピ名 *'),
+      '手順エラーテスト',
+    );
+    await tester.scrollUntilVisible(
+      find.widgetWithText(TextFormField, 'コツ・補足メモ（任意）'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'コツ・補足メモ（任意）'),
+      '弱火でじっくり',
+    );
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1番目の手順：コツメモを入力した手順には手順テキストも入力してください。'), findsOneWidget);
+    expect(fakeRepository.createdRecipe, isNull);
+  });
+
+  testWidgets('完全に空の材料行・手順行は自動除外され、材料・手順の削除もできる', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    await tester.pumpWidget(_buildTestApp(repository: fakeRepository));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'レシピ名 *'),
+      '空行除外テスト',
+    );
+
+    await tester.scrollUntilVisible(
+      find.byTooltip('材料を削除'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byTooltip('材料を削除'));
+    await tester.pumpAndSettle();
+    expect(find.text('材料が未登録です。「行を追加」から入力できます。'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.byTooltip('手順を削除'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byTooltip('手順を削除'));
+    await tester.pumpAndSettle();
+    expect(find.text('手順が未登録です。「手順を追加」から入力できます。'), findsOneWidget);
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepository.createdRecipe, isNotNull);
+    expect(fakeRepository.createdRecipe!.ingredients, isEmpty);
+    expect(fakeRepository.createdRecipe!.steps, isEmpty);
+  });
+
+  testWidgets('お気に入り切替・評価タップ/再タップ解除・書籍モード保存と種別切替クリアが動作する', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    await tester.pumpWidget(_buildTestApp(repository: fakeRepository));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'レシピ名 *'),
+      '書籍レシピテスト',
+    );
+    await tester.tap(find.byTooltip('お気に入りに追加'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Webサイト'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'レシピURL'),
+      'https://example.com/should-be-cleared',
+    );
+
+    await tester.tap(find.text('レシピ本'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '書籍名'),
+      '毎日の定番ごはん',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'ページ番号'),
+      'p.42',
+    );
+
+    await tester.scrollUntilVisible(
+      find.byTooltip('星4'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    // 星4をタップして選択後、再タップで解除し、最後に星3を選択
+    await tester.tap(find.byTooltip('星4'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('星4'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('星3'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    final saved = fakeRepository.createdRecipe;
+    expect(saved, isNotNull);
+    expect(saved!.isFavorite, isTrue);
+    expect(saved.rating, 3.0);
+    expect(saved.sourceType, RecipeSourceType.book);
+    expect(saved.sourceUrl, isNull);
+    expect(saved.sourceBookTitle, '毎日の定番ごはん');
+    expect(saved.sourceBookPage, 'p.42');
+  });
+
+  testWidgets('未保存の変更がある状態で戻る操作をすると破棄確認ダイアログが表示される', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    await tester.pumpWidget(_buildTestApp(repository: fakeRepository));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'レシピ名 *'),
+      '編集途中',
+    );
+    await tester.pump();
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.text('入力内容を破棄しますか？'), findsOneWidget);
+    await tester.tap(find.text('編集を続ける'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('レシピを登録'), findsOneWidget);
+    expect(find.text('編集途中'), findsOneWidget);
+  });
+
+  testWidgets('未保存の変更がある状態で「破棄して戻る」を選択すると前の画面へ戻る', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    const initialRecipe = Recipe(id: 'r1', title: '既存レシピ');
+    await tester.pumpWidget(
+      _buildTestApp(repository: fakeRepository, initialRecipe: initialRecipe),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('詳細画面'));
+    await tester.pumpAndSettle();
+    expect(find.text('レシピを編集'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'レシピ名 *'),
+      '破棄予定の変更',
+    );
+    await tester.pump();
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('入力内容を破棄しますか？'), findsOneWidget);
+
+    await tester.tap(find.text('破棄して戻る'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('詳細画面'), findsOneWidget);
+    expect(find.text('レシピを編集'), findsNothing);
+    expect(fakeRepository.updatedRecipe, isNull);
+  });
+
+  testWidgets('材料と手順の並び替え結果が保存データに反映される', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    const initialRecipe = Recipe(
+      id: 'r1',
+      title: '並び替えテスト',
+      ingredients: [
+        Ingredient(id: 'ing_1', name: '玉ねぎ', amount: '1個'),
+        Ingredient(id: 'ing_2', name: 'にんじん', amount: '1本'),
+      ],
+      steps: [
+        RecipeStep(order: 1, instruction: '切る'),
+        RecipeStep(order: 2, instruction: '炒める'),
+      ],
+    );
+
+    await tester.pumpWidget(
+      _buildTestApp(repository: fakeRepository, initialRecipe: initialRecipe),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('詳細画面'));
+    await tester.pumpAndSettle();
+
+    // 材料側の SliverReorderableList を取得して1番目を2番目へ移動
+    await tester.scrollUntilVisible(
+      find.text('材料'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    final ingredientList = tester
+        .widgetList<SliverReorderableList>(find.byType(SliverReorderableList))
+        .first;
+    ingredientList.onReorderItem!(0, 1);
+    await tester.pumpAndSettle();
+
+    // 調理手順セクションまでスクロールしてから手順側の SliverReorderableList を取得
+    await tester.scrollUntilVisible(
+      find.text('手順を追加'),
+      800,
+      maxScrolls: 100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    final stepList = tester
+        .widgetList<SliverReorderableList>(find.byType(SliverReorderableList))
+        .last;
+    stepList.onReorderItem!(0, 1);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    final updated = fakeRepository.updatedRecipe;
+    expect(updated, isNotNull);
+    expect(updated!.ingredients.map((e) => e.name).toList(), ['にんじん', '玉ねぎ']);
+    expect(updated.steps.map((e) => e.instruction).toList(), ['炒める', '切る']);
+    expect(updated.steps.map((e) => e.order).toList(), [1, 2]);
+  });
+
+  testWidgets('材料・手順が上限(200件)に達すると追加ボタンが無効化される', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    final initialRecipe = Recipe(
+      id: 'r1',
+      title: '上限テスト',
+      ingredients: List.generate(
+        Recipe.maxIngredients,
+        (i) => Ingredient(id: 'ing_$i', name: '材料$i'),
+      ),
+      steps: List.generate(
+        Recipe.maxSteps,
+        (i) => RecipeStep(order: i + 1, instruction: '手順$i'),
+      ),
+    );
+
+    await tester.pumpWidget(
+      _buildTestApp(repository: fakeRepository, initialRecipe: initialRecipe),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('詳細画面'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('行を追加'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    final addIngredientButton = tester.widget<TextButton>(
+      find.ancestor(
+        of: find.text('行を追加'),
+        matching: find.byType(TextButton),
+      ),
+    );
+    expect(addIngredientButton.onPressed, isNull);
+
+    await tester.scrollUntilVisible(
+      find.text('手順を追加'),
+      800,
+      maxScrolls: 100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    final addStepButton = tester.widget<TextButton>(
+      find.ancestor(
+        of: find.text('手順を追加'),
+        matching: find.byType(TextButton),
+      ),
+    );
+    expect(addStepButton.onPressed, isNull);
+  });
+
+  testWidgets('基準人数・調理時間の異常値でフォームエラーを表示し保存しない', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    await tester.pumpWidget(_buildTestApp(repository: fakeRepository));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'レシピ名 *'),
+      '数値エラーテスト',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '基準人数 *'),
+      '0',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '調理時間'),
+      '10081',
+    );
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('0より大きく1000以下で入力'), findsOneWidget);
+    expect(find.text('0〜10080分で入力'), findsOneWidget);
+    expect(fakeRepository.createdRecipe, isNull);
+  });
+
+  testWidgets('編集モードで未変更のまま戻ると破棄確認ダイアログは表示されない', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    const initialRecipe = Recipe(id: 'r1', title: '既存レシピ');
+    await tester.pumpWidget(
+      _buildTestApp(repository: fakeRepository, initialRecipe: initialRecipe),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('詳細画面'));
+    await tester.pumpAndSettle();
+    expect(find.text('レシピを編集'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.text('入力内容を破棄しますか？'), findsNothing);
+    expect(find.text('詳細画面'), findsOneWidget);
+  });
+
+  testWidgets('編集モードで保存成功すると前の画面へ戻り更新完了メッセージを表示する', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    const initialRecipe = Recipe(id: 'r1', title: '旧タイトル');
+    await tester.pumpWidget(
+      _buildTestApp(repository: fakeRepository, initialRecipe: initialRecipe),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('詳細画面'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'レシピ名 *'),
+      '更新後タイトル',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepository.updatedRecipe?.title, '更新後タイトル');
+    expect(find.text('詳細画面'), findsOneWidget);
+    expect(find.text('レシピを更新しました。'), findsOneWidget);
+  });
+
+  testWidgets('長いリストで画面外にある不完全な材料行・手順行も保存前に検証される', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    final badIngredientRecipe = Recipe(
+      id: 'r1',
+      title: '画面外材料エラー',
+      ingredients: [
+        ...List.generate(
+          50,
+          (i) => Ingredient(id: 'ing_$i', name: '材料$i', amount: '1個'),
+        ),
+        const Ingredient(id: 'ing_bad', name: '', amount: '100g'),
+      ],
+    );
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        repository: fakeRepository,
+        initialRecipe: badIngredientRecipe,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('詳細画面'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('51番目の材料：分量を入力した材料には材料名も入力してください。'), findsOneWidget);
+    expect(fakeRepository.updatedRecipe, isNull);
+  });
+
+  testWidgets('長いリストで画面外にある不完全な手順行も保存前に検証される', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    final badStepRecipe = Recipe(
+      id: 'r1',
+      title: '画面外手順エラー',
+      steps: [
+        ...List.generate(
+          50,
+          (i) => RecipeStep(order: i + 1, instruction: '手順$i'),
+        ),
+        const RecipeStep(order: 51, instruction: '', note: '弱火で'),
+      ],
+    );
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        repository: fakeRepository,
+        initialRecipe: badStepRecipe,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('詳細画面'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('51番目の手順：コツメモを入力した手順には手順テキストも入力してください。'), findsOneWidget);
+    expect(fakeRepository.updatedRecipe, isNull);
+  });
+
+  testWidgets('エラー発生時に対象行が赤枠表示され、行を削除するとエラー状態が解除される', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    await tester.pumpWidget(_buildTestApp(repository: fakeRepository));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'レシピ名 *'),
+      '赤枠テスト',
+    );
+    await tester.scrollUntilVisible(
+      find.widgetWithText(TextFormField, '分量'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.enterText(find.widgetWithText(TextFormField, '分量'), '100g');
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    // エラー枠色（colorScheme.error）が材料行コンテナに適用されていることを確認
+    final errorColor = Theme.of(
+      tester.element(find.byType(RecipeFormScreen)),
+    ).colorScheme.error;
+    final hasRedBorder = tester.widgetList<Container>(find.byType(Container)).any(
+      (container) {
+        final decoration = container.decoration;
+        if (decoration is BoxDecoration && decoration.border is Border) {
+          final border = decoration.border as Border;
+          return border.top.color == errorColor && border.top.width == 1.5;
+        }
+        return false;
+      },
+    );
+    expect(hasRedBorder, isTrue);
+
+    // 該当行を削除するとエラー枠が消え、保存が成功する
+    await tester.tap(find.byTooltip('材料を削除'));
+    await tester.pumpAndSettle();
+
+    final stillHasRedBorder = tester
+        .widgetList<Container>(find.byType(Container))
+        .any((container) {
+          final decoration = container.decoration;
+          if (decoration is BoxDecoration && decoration.border is Border) {
+            final border = decoration.border as Border;
+            return border.top.color == errorColor && border.top.width == 1.5;
+          }
+          return false;
+        });
+    expect(stillHasRedBorder, isFalse);
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(fakeRepository.createdRecipe, isNotNull);
+  });
+
+  testWidgets('引用元種別を切り替えても入力が保持され、不正URL入力後に手動入力へ戻すと保存できる', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    await tester.pumpWidget(_buildTestApp(repository: fakeRepository));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'レシピ名 *'),
+      '引用元切替テスト',
+    );
+    await tester.tap(find.text('Webサイト'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'レシピURL'),
+      'invalid-url',
+    );
+
+    // 手動入力 -> Webサイトへ戻しても入力値が保持されている
+    await tester.tap(find.text('手動入力'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Webサイト'));
+    await tester.pumpAndSettle();
+    expect(find.text('invalid-url'), findsOneWidget);
+
+    // 手動入力に戻すと不正 URL のままでも保存できる（sourceUrl は null）
+    await tester.tap(find.text('手動入力'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepository.createdRecipe, isNotNull);
+    expect(fakeRepository.createdRecipe!.sourceType, RecipeSourceType.manual);
+    expect(fakeRepository.createdRecipe!.sourceUrl, isNull);
+  });
+
+  testWidgets('編集モードで備考と味のメモを変更して保存すると更新内容に反映される', (tester) async {
+    final fakeRepository = _FakeRecipeRepository();
+    const initialRecipe = Recipe(
+      id: 'r1',
+      title: 'メモ更新テスト',
+      notes: '旧備考',
+      tasteMemo: '旧味のメモ',
+    );
+
+    await tester.pumpWidget(
+      _buildTestApp(repository: fakeRepository, initialRecipe: initialRecipe),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('詳細画面'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.widgetWithText(TextFormField, '味のメモ・感想'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '味のメモ・感想'),
+      '新味のメモ',
+    );
+
+    await tester.scrollUntilVisible(
+      find.widgetWithText(TextFormField, '備考（アレンジ・日持ちなど）'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '備考（アレンジ・日持ちなど）'),
+      '新備考',
+    );
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepository.updatedRecipe, isNotNull);
+    expect(fakeRepository.updatedRecipe!.notes, '新備考');
+    expect(fakeRepository.updatedRecipe!.tasteMemo, '新味のメモ');
   });
 }

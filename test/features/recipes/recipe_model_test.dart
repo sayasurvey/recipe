@@ -229,5 +229,25 @@ void main() {
       expect(kept.notes, '備考');
       expect(kept.rating, 4.0);
     });
+
+    test('fromMap で createdAt / updatedAt が不正型の場合は null になり、昇順 steps は維持される', () {
+      final recipe = Recipe.fromMap(
+        {
+          'title': '日時フォールバック',
+          'createdAt': 'not-a-timestamp',
+          'updatedAt': 12345,
+          'steps': [
+            {'order': 1, 'instruction': '手順1'},
+            {'order': 2, 'instruction': '手順2'},
+            {'order': 3, 'instruction': '手順3'},
+          ],
+        },
+        id: 'r_date',
+      );
+
+      expect(recipe.createdAt, isNull);
+      expect(recipe.updatedAt, isNull);
+      expect(recipe.steps.map((s) => s.order).toList(), [1, 2, 3]);
+    });
   });
 }

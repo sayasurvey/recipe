@@ -1,4 +1,6 @@
 // ignore_for_file: subtype_of_sealed_class
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -71,5 +73,48 @@ void main() {
     );
     expect(find.text('編集対象レシピ'), findsOneWidget);
     expect(find.text('レシピを編集'), findsOneWidget);
+  });
+
+  testWidgets('編集画面表示中にストリームから null が流れてもフォームが維持される', (tester) async {
+    final controller = StreamController<Recipe?>();
+    addTearDown(controller.close);
+
+    final container = ProviderContainer(
+      retry: (_, _) => null,
+      overrides: [
+        authStateChangesProvider.overrideWith(
+          (ref) => Stream.value(_FakeUser()),
+        ),
+        recipesProvider.overrideWith((ref) => Stream.value(const [])),
+        recipeByIdProvider('r1').overrideWith((ref) => controller.stream),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final authSub = container.listen(authStateChangesProvider, (_, _) {});
+    addTearDown(authSub.close);
+    await container.read(authStateChangesProvider.future);
+
+    final router = container.read(appRouterProvider);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+    router.go(AppRoutes.recipeEditPath('r1'));
+    await tester.pump();
+
+    controller.add(const Recipe(id: 'r1', title: '編集中レシピ'));
+    await tester.pumpAndSettle();
+    expect(find.text('編集中レシピ'), findsOneWidget);
+
+    // 編集中に別端末で削除されたケースを模擬
+    controller.add(null);
+    await tester.pumpAndSettle();
+
+    expect(find.text('編集中レシピ'), findsOneWidget);
+    expect(find.text('レシピが見つかりませんでした。'), findsNothing);
   });
 }

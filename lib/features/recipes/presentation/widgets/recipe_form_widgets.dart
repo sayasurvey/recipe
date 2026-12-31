@@ -186,11 +186,13 @@ class IngredientRowEditor extends StatelessWidget {
     required this.index,
     required this.item,
     required this.onRemove,
+    this.hasError = false,
   });
 
   final int index;
   final IngredientFormItem item;
   final VoidCallback onRemove;
+  final bool hasError;
 
   @override
   Widget build(BuildContext context) {
@@ -202,7 +204,10 @@ class IngredientRowEditor extends StatelessWidget {
         color: colorScheme.surfaceContainerLowest,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.7),
+          color: hasError
+              ? colorScheme.error
+              : colorScheme.outlineVariant.withValues(alpha: 0.7),
+          width: hasError ? 1.5 : 1,
         ),
       ),
       child: Row(
@@ -268,11 +273,13 @@ class StepRowEditor extends StatelessWidget {
     required this.index,
     required this.item,
     required this.onRemove,
+    this.hasError = false,
   });
 
   final int index;
   final StepFormItem item;
   final VoidCallback onRemove;
+  final bool hasError;
 
   @override
   Widget build(BuildContext context) {
@@ -285,7 +292,10 @@ class StepRowEditor extends StatelessWidget {
         color: colorScheme.surfaceContainerLowest,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.7),
+          color: hasError
+              ? colorScheme.error
+              : colorScheme.outlineVariant.withValues(alpha: 0.7),
+          width: hasError ? 1.5 : 1,
         ),
       ),
       child: Column(

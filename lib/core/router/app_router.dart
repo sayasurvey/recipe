@@ -6,6 +6,7 @@ import 'package:recipe_pocket/features/auth/presentation/login_screen.dart';
 import 'package:recipe_pocket/features/folders/presentation/folders_screen.dart';
 import 'package:recipe_pocket/features/home/presentation/home_screen.dart';
 import 'package:recipe_pocket/features/home/presentation/main_shell_screen.dart';
+import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_detail_screen.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_form_screen.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
@@ -63,14 +64,39 @@ class _AuthLoadingScreen extends StatelessWidget {
 }
 
 /// 既存レシピを読み込んで編集画面に渡すラッパー。
-class _RecipeEditRouteScreen extends ConsumerWidget {
+///
+/// 初回読み込み成功後はその `Recipe` をスナップショットとして保持し、
+/// 編集中に別端末等でレシピが削除されて `null` が流れてきても
+/// 入力途中のフォームが予告なく破棄されないようにする。
+class _RecipeEditRouteScreen extends ConsumerStatefulWidget {
   const _RecipeEditRouteScreen({required this.recipeId});
 
   final String recipeId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final recipeAsync = ref.watch(recipeByIdProvider(recipeId));
+  ConsumerState<_RecipeEditRouteScreen> createState() =>
+      _RecipeEditRouteScreenState();
+}
+
+class _RecipeEditRouteScreenState
+    extends ConsumerState<_RecipeEditRouteScreen> {
+  Recipe? _initialRecipe;
+
+  @override
+  void didUpdateWidget(covariant _RecipeEditRouteScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.recipeId != widget.recipeId) {
+      _initialRecipe = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_initialRecipe != null) {
+      return RecipeFormScreen(initialRecipe: _initialRecipe);
+    }
+
+    final recipeAsync = ref.watch(recipeByIdProvider(widget.recipeId));
 
     return recipeAsync.when(
       loading: () => Scaffold(
@@ -92,6 +118,7 @@ class _RecipeEditRouteScreen extends ConsumerWidget {
             ),
           );
         }
+        _initialRecipe = recipe;
         return RecipeFormScreen(initialRecipe: recipe);
       },
     );

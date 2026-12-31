@@ -7,9 +7,7 @@ import 'package:recipe_pocket/firebase_options.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   runApp(const ProviderScope(child: RecipePocketApp()));
 }
 
@@ -25,6 +23,7 @@ class RecipePocketApp extends ConsumerWidget {
       title: 'Recipe Pocket',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
+      scrollBehavior: const NoStretchScrollBehavior(),
       routerConfig: router,
     );
   }

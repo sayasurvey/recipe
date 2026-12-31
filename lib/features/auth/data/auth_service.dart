@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:recipe_pocket/core/constants/firestore_collections.dart';
 import 'package:recipe_pocket/features/auth/domain/app_user.dart';
 import 'package:recipe_pocket/firebase_options.dart';
 
@@ -25,9 +26,9 @@ class AuthService {
        _firestore = firestore ?? FirebaseFirestore.instance,
        _googleSignIn = googleSignIn ?? GoogleSignIn.instance;
 
-  static const String usersCollection = 'users';
-  static const String recipesCollection = 'recipes';
-  static const String foldersCollection = 'folders';
+  static const String usersCollection = FirestoreCollections.users;
+  static const String recipesCollection = FirestoreCollections.recipes;
+  static const String foldersCollection = FirestoreCollections.folders;
   static const int deleteBatchSize = 400;
 
   final FirebaseAuth _auth;

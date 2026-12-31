@@ -32,10 +32,16 @@ class RecipeRepository {
   }
 
   /// ユーザーのレシピ一覧を更新日時の降順でリアルタイム購読する。
+  ///
+  /// 現フェーズでは読み取り件数抑制のためデフォルト [defaultRecipesLimit]（100件）を適用する。
+  /// 100件超の閲覧（カーソルベースページネーション）および複合クエリ用インデックス定義は次フェーズで対応予定。
   Stream<List<Recipe>> watchRecipes(
     String uid, {
     int? limit = defaultRecipesLimit,
   }) {
+    if (!_isValidDocumentId(uid)) {
+      return Stream.error(const RecipeFailure('ユーザーIDが不正です。'));
+    }
     Query<Map<String, dynamic>> query = _recipesCollection(
       uid,
     ).orderBy('updatedAt', descending: true);
@@ -51,6 +57,12 @@ class RecipeRepository {
 
   /// 指定されたレシピ1件をリアルタイム購読する。
   Stream<Recipe?> watchRecipe(String uid, String recipeId) {
+    if (!_isValidDocumentId(uid)) {
+      return Stream.error(const RecipeFailure('ユーザーIDが不正です。'));
+    }
+    if (!_isValidDocumentId(recipeId)) {
+      return Stream.error(const RecipeFailure('対象のレシピIDが不正です。'));
+    }
     return _recipesCollection(uid).doc(recipeId).snapshots().map((doc) {
       if (!doc.exists) {
         return null;
@@ -61,6 +73,9 @@ class RecipeRepository {
 
   /// 新規レシピを登録し、採番されたドキュメントIDを返す。
   Future<String> createRecipe(String uid, Recipe recipe) async {
+    if (!_isValidDocumentId(uid)) {
+      throw const RecipeFailure('ユーザーIDが不正です。');
+    }
     _validateForSave(recipe);
 
     try {
@@ -83,7 +98,10 @@ class RecipeRepository {
   /// `createdAt` やフォーム非編集項目（`cookedCount` / `lastCookedAt` /
   /// `folderIds` / `imageUrl` 等）を上書きしないよう部分更新を行う。
   Future<void> updateRecipe(String uid, Recipe recipe) async {
-    if (recipe.id.isEmpty) {
+    if (!_isValidDocumentId(uid)) {
+      throw const RecipeFailure('ユーザーIDが不正です。');
+    }
+    if (!_isValidDocumentId(recipe.id)) {
       throw const RecipeFailure('更新対象のレシピが見つかりません。');
     }
     _validateForSave(recipe);
@@ -103,6 +121,12 @@ class RecipeRepository {
 
   /// レシピを削除する。
   Future<void> deleteRecipe(String uid, String recipeId) async {
+    if (!_isValidDocumentId(uid)) {
+      throw const RecipeFailure('ユーザーIDが不正です。');
+    }
+    if (!_isValidDocumentId(recipeId)) {
+      throw const RecipeFailure('削除対象のレシピが見つかりません。');
+    }
     try {
       await _recipesCollection(uid).doc(recipeId).delete();
     } on FirebaseException catch (e) {
@@ -110,6 +134,10 @@ class RecipeRepository {
     } catch (_) {
       throw const RecipeFailure('レシピの削除に失敗しました。時間をおいて再試行してください。');
     }
+  }
+
+  bool _isValidDocumentId(String id) {
+    return id.isNotEmpty && !id.contains('/') && id != '.' && id != '..';
   }
 
   void _validateForSave(Recipe recipe) {

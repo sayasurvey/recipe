@@ -6,6 +6,7 @@ import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/add_recipe_sheet.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
+import 'package:recipe_pocket/features/recipes/presentation/widgets/recipe_rating_stars.dart';
 
 /// 登録済みレシピ一覧とレシピ追加エントリーポイントを提供するホーム画面。
 class HomeScreen extends ConsumerWidget {
@@ -161,7 +162,7 @@ class _RecipeCard extends StatelessWidget {
                       child: Container(
                         padding: const EdgeInsets.all(6),
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.9),
+                          color: colorScheme.surface.withValues(alpha: 0.9),
                           shape: BoxShape.circle,
                         ),
                         child: Icon(
@@ -191,38 +192,44 @@ class _RecipeCard extends StatelessWidget {
                   Row(
                     children: [
                       if (recipe.rating != null) ...[
-                        Icon(
-                          Icons.star_rounded,
-                          size: 15,
-                          color: Colors.amber.shade700,
-                        ),
-                        const SizedBox(width: 2),
-                        Text(
-                          recipe.rating!.toStringAsFixed(1),
-                          style: theme.textTheme.labelSmall,
-                        ),
+                        RecipeRatingStars(rating: recipe.rating!),
                         const SizedBox(width: 8),
                       ],
-                      if (recipe.cookingTimeMinutes != null) ...[
-                        Icon(
-                          Icons.timer_outlined,
-                          size: 14,
-                          color: colorScheme.onSurfaceVariant,
+                      Flexible(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (recipe.cookingTimeMinutes != null) ...[
+                              Icon(
+                                Icons.timer_outlined,
+                                size: 14,
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 2),
+                              Flexible(
+                                child: Text(
+                                  '${recipe.cookingTimeMinutes}分',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ] else
+                              Flexible(
+                                child: Text(
+                                  recipe.formattedServings,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
-                        const SizedBox(width: 2),
-                        Text(
-                          '${recipe.cookingTimeMinutes}分',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ] else
-                        Text(
-                          recipe.formattedServings,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
+                      ),
                     ],
                   ),
                 ],

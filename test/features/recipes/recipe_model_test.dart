@@ -18,10 +18,7 @@ void main() {
           Ingredient(
             id: 'ing_1',
             name: ' 鶏むね肉 ',
-            amount: ' 300 ',
-            unit: ' g ',
-            group: '   ',
-            note: ' そぎ切り ',
+            amount: ' 300g ',
           ),
         ],
         steps: [
@@ -49,10 +46,10 @@ void main() {
 
       final ingredients = map['ingredients'] as List<Map<String, dynamic>>;
       expect(ingredients.single['name'], '鶏むね肉');
-      expect(ingredients.single['amount'], '300');
-      expect(ingredients.single['unit'], 'g');
-      expect(ingredients.single['group'], isNull);
-      expect(ingredients.single['note'], 'そぎ切り');
+      expect(ingredients.single['amount'], '300g');
+      expect(ingredients.single.containsKey('unit'), isFalse);
+      expect(ingredients.single.containsKey('group'), isFalse);
+      expect(ingredients.single.containsKey('note'), isFalse);
 
       final steps = map['steps'] as List<Map<String, dynamic>>;
       expect(steps[0]['order'], 1);
@@ -77,7 +74,7 @@ void main() {
             {'order': 1, 'instruction': '鶏肉を煮る'},
           ],
           'ingredients': [
-            {'name': '鶏もも肉', 'amount': '150', 'unit': 'g'},
+            {'name': '鶏もも肉', 'amount': '150g'},
           ],
           'createdAt': Timestamp.fromDate(createdAt),
         },
@@ -138,7 +135,7 @@ void main() {
           'imageSource': 'unknown_image',
           'ingredients': [
             'invalid_string',
-            {'name': '塩', 'amount': 1, 'unit': 'つまみ'},
+            {'name': '塩', 'amount': 1},
           ],
           'steps': [
             123,
@@ -202,8 +199,6 @@ void main() {
           Ingredient(
             id: 'ing_1',
             name: '塩',
-            group: '調味料',
-            note: 'ひとつまみ',
           ),
         ],
         steps: const [
@@ -218,9 +213,6 @@ void main() {
         notes: null,
         tasteMemo: null,
         lastCookedAt: null,
-        ingredients: [
-          original.ingredients.single.copyWith(group: null, note: null),
-        ],
         steps: [original.steps.single.copyWith(note: null)],
       );
 
@@ -231,13 +223,31 @@ void main() {
       expect(cleared.notes, isNull);
       expect(cleared.tasteMemo, isNull);
       expect(cleared.lastCookedAt, isNull);
-      expect(cleared.ingredients.single.group, isNull);
-      expect(cleared.ingredients.single.note, isNull);
       expect(cleared.steps.single.note, isNull);
 
       final kept = original.copyWith(title: '変更後');
       expect(kept.notes, '備考');
       expect(kept.rating, 4.0);
+    });
+
+    test('fromMap で createdAt / updatedAt が不正型の場合は null になり、昇順 steps は維持される', () {
+      final recipe = Recipe.fromMap(
+        {
+          'title': '日時フォールバック',
+          'createdAt': 'not-a-timestamp',
+          'updatedAt': 12345,
+          'steps': [
+            {'order': 1, 'instruction': '手順1'},
+            {'order': 2, 'instruction': '手順2'},
+            {'order': 3, 'instruction': '手順3'},
+          ],
+        },
+        id: 'r_date',
+      );
+
+      expect(recipe.createdAt, isNull);
+      expect(recipe.updatedAt, isNull);
+      expect(recipe.steps.map((s) => s.order).toList(), [1, 2, 3]);
     });
   });
 }

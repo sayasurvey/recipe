@@ -78,7 +78,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('カレーライス'), findsOneWidget);
-    expect(find.text('4.0'), findsOneWidget);
+    expect(find.byIcon(Icons.star_rounded), findsNWidgets(4));
+    expect(find.text('4.0'), findsNothing);
     expect(find.text('30分'), findsOneWidget);
     expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
 
@@ -111,5 +112,48 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('復旧後レシピ'), findsOneWidget);
+  });
+
+  testWidgets('読み込み中はローディングインジケーターを表示する', (tester) async {
+    await tester.pumpWidget(
+      _buildHomeTestApp(stream: () => const Stream.empty()),
+    );
+    await tester.pump();
+
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+  });
+
+  testWidgets('FABタップでレシピ追加シートが表示される', (tester) async {
+    await tester.pumpWidget(
+      _buildHomeTestApp(stream: () => Stream.value(const [])),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('レシピ追加'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('レシピを追加'), findsOneWidget);
+    expect(find.text('手動で入力'), findsOneWidget);
+  });
+
+  testWidgets('長いタイトル・高評価・調理時間を同時表示してもオーバーフローしない', (tester) async {
+    final recipes = [
+      const Recipe(
+        id: 'r1',
+        title: 'とてもとてもとても長いタイトルの絶品レシピ（週末の作り置きにもおすすめ）',
+        isFavorite: true,
+        rating: 5.0,
+        cookingTimeMinutes: 120,
+      ),
+    ];
+
+    await tester.pumpWidget(
+      _buildHomeTestApp(stream: () => Stream.value(recipes)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byIcon(Icons.star_rounded), findsNWidgets(5));
+    expect(find.text('120分'), findsOneWidget);
   });
 }

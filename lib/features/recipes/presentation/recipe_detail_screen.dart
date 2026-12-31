@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
+import 'package:recipe_pocket/features/recipes/presentation/widgets/recipe_rating_stars.dart';
 
 /// 登録済みレシピの内容を確認し、編集・削除へ遷移できる詳細画面。
 class RecipeDetailScreen extends ConsumerStatefulWidget {
@@ -191,10 +192,7 @@ class _RecipeDetailBody extends StatelessWidget {
                         label: '${recipe.cookingTimeMinutes}分',
                       ),
                     if (recipe.rating != null)
-                      _InfoChip(
-                        icon: Icons.star_rounded,
-                        label: recipe.rating!.toStringAsFixed(1),
-                      ),
+                      _RatingChip(rating: recipe.rating!),
                     _InfoChip(
                       icon: Icons.source_outlined,
                       label: recipe.sourceType.label,
@@ -218,6 +216,8 @@ class _RecipeDetailBody extends StatelessWidget {
                           ),
                           const SizedBox(width: 8),
                           Expanded(
+                            // NOTE: 将来 sourceUrl をタップして外部ブラウザで開く機能を追加する際は、
+                            // RecipeValidator.validateWebUrl と同様に http / https スキームのみ許可すること。
                             child: Text(
                               recipe.sourceType == RecipeSourceType.web
                                   ? recipe.sourceUrl!
@@ -281,33 +281,14 @@ class _RecipeDetailBody extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (ingredient.group != null)
-                                  Text(
-                                    '【${ingredient.group}】',
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: colorScheme.primary,
-                                    ),
-                                  ),
-                                Text(
-                                  ingredient.name,
-                                  style: theme.textTheme.bodyLarge,
-                                ),
-                                if (ingredient.note != null)
-                                  Text(
-                                    ingredient.note!,
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                              ],
+                            child: Text(
+                              ingredient.name,
+                              style: theme.textTheme.bodyLarge,
                             ),
                           ),
                           const SizedBox(width: 12),
                           Text(
-                            '${ingredient.amount}${ingredient.unit}',
+                            ingredient.amount,
                             style: theme.textTheme.bodyLarge?.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
@@ -486,6 +467,29 @@ class _InfoChip extends StatelessWidget {
           const SizedBox(width: 4),
           Text(label),
         ],
+      ),
+    );
+  }
+}
+
+class _RatingChip extends StatelessWidget {
+  const _RatingChip({required this.rating});
+
+  final double rating;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: RecipeRatingStars(
+        rating: rating,
+        size: 16,
+        showEmptyStars: true,
       ),
     );
   }

@@ -22,7 +22,14 @@ service cloud.firestore {
       return value == null
         || (value is string
           && value.size() <= maxLength
-          && value.matches('^https?://.+'));
+          && value.matches('^https?://[^/\\s?#]+([/?#][^\\s]*)?$'));
+    }
+
+    function isNullableUserStoragePath(value, uid, maxLength) {
+      return value == null
+        || (value is string
+          && value.size() <= maxLength
+          && value.matches('^users/' + uid + '/.+'));
     }
 
     function isNonNegativeInt(value) {
@@ -109,23 +116,111 @@ service cloud.firestore {
         : !('createdAt' in request.resource.data);
     }
 
-    function isValidRecipeFields(data) {
-      return data.keys().size() <= 40
-        && (!('title' in data) || isNullableString(data.title, 200))
-        && (!('ingredients' in data)
-          || (data.ingredients is list && data.ingredients.size() <= 200))
-        && (!('steps' in data)
-          || (data.steps is list && data.steps.size() <= 200))
+    function isValidRecipeSourceType(value) {
+      return value is string && value in ['manual', 'web', 'book'];
+    }
+
+    function isValidRecipeImageSource(value) {
+      return value is string && value in ['none', 'ai_generated', 'user_photo'];
+    }
+
+    // 以下の文字数・件数・範囲上限は lib/features/recipes/domain/recipe.dart の
+    // Recipe.max* 定数と同期させること（境界値は Firestore Rules テストで検証）。
+    // Firestore Security Rules は汎用ループを持たないため、配列サイズ上限と先頭要素の型・文字数を検証する。
+    // クライアント側（RecipeValidator）で全要素を検証し、より厳格なサーバー検証が必要な場合は
+    // Cloud Functions 経由での書き込みへ移行すること。
+    function isValidRecipeIngredients(data) {
+      return !('ingredients' in data)
+        || (data.ingredients is list
+          && data.ingredients.size() <= 200
+          && (data.ingredients.size() == 0
+            || (data.ingredients[0] is map
+              && data.ingredients[0].keys().hasOnly(['id', 'name', 'amount'])
+              && (!('id' in data.ingredients[0])
+                || isNullableString(data.ingredients[0].id, 128))
+              && (!('name' in data.ingredients[0])
+                || isNullableString(data.ingredients[0].name, 200))
+              && (!('amount' in data.ingredients[0])
+                || isNullableString(data.ingredients[0].amount, 100)))));
+    }
+
+    function isValidRecipeSteps(data) {
+      return !('steps' in data)
+        || (data.steps is list
+          && data.steps.size() <= 200
+          && (data.steps.size() == 0
+            || (data.steps[0] is map
+              && data.steps[0].keys().hasOnly(['order', 'instruction', 'note'])
+              && (!('order' in data.steps[0])
+                || isNonNegativeInt(data.steps[0].order))
+              && (!('instruction' in data.steps[0])
+                || isNullableString(data.steps[0].instruction, 2000))
+              && (!('note' in data.steps[0])
+                || isNullableString(data.steps[0].note, 1000)))));
+    }
+
+    // Firestore Security Rules は汎用ループを持たないため、配列サイズ上限と先頭要素の型・文字数を検証する。
+    function isValidRecipeFolderIds(data) {
+      return !('folderIds' in data)
+        || (data.folderIds is list
+          && data.folderIds.size() <= 50
+          && (data.folderIds.size() == 0
+            || (data.folderIds[0] is string
+              && data.folderIds[0].size() > 0
+              && data.folderIds[0].size() <= 128)));
+    }
+
+    // NOTE: 仕様書 5.2 の nutrition フィールドは Phase 3（栄養計算機能）実装時に
+    // 以下の hasOnly リスト・バリデーション、および Recipe モデル・RecipeValidator を同時更新すること。
+    function isValidRecipeFields(data, uid) {
+      return data.keys().hasOnly([
+          'id',
+          'title',
+          'imageUrl',
+          'imageStoragePath',
+          'imageSource',
+          'imagePrompt',
+          'sourceType',
+          'sourceUrl',
+          'sourceBookTitle',
+          'sourceBookPage',
+          'servings',
+          'cookingTimeMinutes',
+          'ingredients',
+          'steps',
+          'notes',
+          'rating',
+          'tasteMemo',
+          'cookedCount',
+          'lastCookedAt',
+          'isFavorite',
+          'folderIds',
+          'createdAt',
+          'updatedAt',
+        ])
+        && (!('id' in data) || isNullableString(data.id, 128))
+        && (!('title' in data)
+          || (data.title is string
+            && data.title.trim().size() > 0
+            && data.title.size() <= 200))
+        && isValidRecipeIngredients(data)
+        && isValidRecipeSteps(data)
         && (!('notes' in data) || isNullableString(data.notes, 5000))
         && (!('tasteMemo' in data) || isNullableString(data.tasteMemo, 5000))
         && (!('imageUrl' in data) || isNullableHttpsUrl(data.imageUrl, 2048))
+        && (!('imageStoragePath' in data)
+          || isNullableUserStoragePath(data.imageStoragePath, uid, 500))
+        && (!('imageSource' in data)
+          || isValidRecipeImageSource(data.imageSource))
+        && (!('imagePrompt' in data)
+          || isNullableString(data.imagePrompt, 2000))
+        && (!('sourceType' in data) || isValidRecipeSourceType(data.sourceType))
         && (!('sourceUrl' in data) || isNullableWebUrl(data.sourceUrl, 2048))
         && (!('sourceBookTitle' in data)
           || isNullableString(data.sourceBookTitle, 200))
         && (!('sourceBookPage' in data)
           || isNullableString(data.sourceBookPage, 50))
-        && (!('folderIds' in data)
-          || (data.folderIds is list && data.folderIds.size() <= 50))
+        && isValidRecipeFolderIds(data)
         && (!('rating' in data)
           || data.rating == null
           || (data.rating is number && data.rating >= 0 && data.rating <= 5))
@@ -134,13 +229,18 @@ service cloud.firestore {
           || (data.servings is number && data.servings > 0 && data.servings <= 1000))
         && (!('cookingTimeMinutes' in data)
           || data.cookingTimeMinutes == null
-          || isNonNegativeInt(data.cookingTimeMinutes))
+          || (isNonNegativeInt(data.cookingTimeMinutes)
+            && data.cookingTimeMinutes <= 10080))
         && (!('cookedCount' in data)
           || data.cookedCount == null
           || isNonNegativeInt(data.cookedCount))
+        && (!('lastCookedAt' in data)
+          || data.lastCookedAt == null
+          || data.lastCookedAt is timestamp)
         && (!('isFavorite' in data)
           || data.isFavorite == null
           || data.isFavorite is bool)
+        && (!('createdAt' in data) || data.createdAt is timestamp)
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
@@ -175,48 +275,19 @@ service cloud.firestore {
       match /recipes/{recipeId} {
         allow read, delete: if isOwner(uid);
         allow create: if isOwner(uid)
-          && isValidRecipeFields(request.resource.data)
+          && request.resource.data.keys().hasAll(['title', 'createdAt', 'updatedAt'])
+          && isValidRecipeFields(request.resource.data, uid)
           && (!('id' in request.resource.data)
             || request.resource.data.id == recipeId)
-          && (!('createdAt' in request.resource.data)
-            || request.resource.data.createdAt == request.time)
-          && (!('updatedAt' in request.resource.data)
-            || request.resource.data.updatedAt == request.time)
-          && (!('ingredients' in request.resource.data)
-            || request.resource.data.ingredients.size() == 0
-            || (request.resource.data.ingredients[0] is map
-              && (!('name' in request.resource.data.ingredients[0])
-                || isNullableString(request.resource.data.ingredients[0].name, 200))
-              && (!('amount' in request.resource.data.ingredients[0])
-                || isNullableString(request.resource.data.ingredients[0].amount, 100))))
-          && (!('steps' in request.resource.data)
-            || request.resource.data.steps.size() == 0
-            || (request.resource.data.steps[0] is map
-              && (!('instruction' in request.resource.data.steps[0])
-                || isNullableString(request.resource.data.steps[0].instruction, 2000))
-              && (!('note' in request.resource.data.steps[0])
-                || isNullableString(request.resource.data.steps[0].note, 1000))));
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
         allow update: if isOwner(uid)
-          && isValidRecipeFields(request.resource.data)
+          && request.resource.data.keys().hasAll(['title', 'updatedAt'])
+          && isValidRecipeFields(request.resource.data, uid)
           && isCreatedAtUnchanged()
           && (!('id' in request.resource.data)
             || request.resource.data.id == recipeId)
-          && (!('updatedAt' in request.resource.data)
-            || request.resource.data.updatedAt == request.time)
-          && (!('ingredients' in request.resource.data)
-            || request.resource.data.ingredients.size() == 0
-            || (request.resource.data.ingredients[0] is map
-              && (!('name' in request.resource.data.ingredients[0])
-                || isNullableString(request.resource.data.ingredients[0].name, 200))
-              && (!('amount' in request.resource.data.ingredients[0])
-                || isNullableString(request.resource.data.ingredients[0].amount, 100))))
-          && (!('steps' in request.resource.data)
-            || request.resource.data.steps.size() == 0
-            || (request.resource.data.steps[0] is map
-              && (!('instruction' in request.resource.data.steps[0])
-                || isNullableString(request.resource.data.steps[0].instruction, 2000))
-              && (!('note' in request.resource.data.steps[0])
-                || isNullableString(request.resource.data.steps[0].note, 1000))));
+          && request.resource.data.updatedAt == request.time;
       }
 
       match /folders/{folderId} {

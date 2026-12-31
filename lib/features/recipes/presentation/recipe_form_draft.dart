@@ -27,6 +27,7 @@ class RecipeFormValidationError {
 class RecipeFormDraft {
   RecipeFormDraft({
     this.initialRecipe,
+    this.isPrefill = false,
     RecipeSourceType initialSourceType = RecipeSourceType.manual,
   }) {
     final initial = initialRecipe;
@@ -121,6 +122,7 @@ class RecipeFormDraft {
   }
 
   final Recipe? initialRecipe;
+  final bool isPrefill;
 
   late final TextEditingController titleController;
   late final TextEditingController servingsController;
@@ -414,7 +416,7 @@ class RecipeFormDraft {
 
     return (
       recipe: Recipe(
-        id: existing?.id ?? '',
+        id: isPrefill ? '' : (existing?.id ?? ''),
         title: titleController.text.trim(),
         imageUrl: existing?.imageUrl,
         imageStoragePath: existing?.imageStoragePath,

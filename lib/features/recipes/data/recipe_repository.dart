@@ -119,6 +119,43 @@ class RecipeRepository {
     }
   }
 
+  /// レシピのサムネイル画像メタデータのみを部分更新する。
+  Future<void> updateRecipeImage(
+    String uid, {
+    required String recipeId,
+    required String imageUrl,
+    required String imageStoragePath,
+    required RecipeImageSource imageSource,
+    String? imagePrompt,
+  }) async {
+    if (!_isValidDocumentId(uid)) {
+      throw const RecipeFailure('ユーザーIDが不正です。');
+    }
+    if (!_isValidDocumentId(recipeId)) {
+      throw const RecipeFailure('更新対象のレシピが見つかりません。');
+    }
+    final trimmedPrompt = imagePrompt?.trim();
+    final safePrompt = (trimmedPrompt == null || trimmedPrompt.isEmpty)
+        ? null
+        : (trimmedPrompt.length > 2000
+              ? trimmedPrompt.substring(0, 2000)
+              : trimmedPrompt);
+
+    try {
+      await _recipesCollection(uid).doc(recipeId).update({
+        'imageUrl': imageUrl.trim(),
+        'imageStoragePath': imageStoragePath.trim(),
+        'imageSource': imageSource.value,
+        'imagePrompt': safePrompt,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    } on FirebaseException catch (e) {
+      throw _mapFirebaseException(e, fallback: 'サムネイル画像の更新に失敗しました。');
+    } catch (_) {
+      throw const RecipeFailure('サムネイル画像の更新に失敗しました。時間をおいて再試行してください。');
+    }
+  }
+
   /// レシピを削除する。
   Future<void> deleteRecipe(String uid, String recipeId) async {
     if (!_isValidDocumentId(uid)) {

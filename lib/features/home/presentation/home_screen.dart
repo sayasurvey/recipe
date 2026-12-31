@@ -147,14 +147,30 @@ class _RecipeCard extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  Container(
-                    color: colorScheme.primaryContainer.withValues(alpha: 0.45),
-                    child: Icon(
-                      Icons.restaurant_menu_rounded,
-                      size: 40,
-                      color: colorScheme.primary.withValues(alpha: 0.7),
+                  if (recipe.imageUrl != null && recipe.imageUrl!.isNotEmpty)
+                    Image.network(
+                      recipe.imageUrl!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => Container(
+                        color: colorScheme.primaryContainer.withValues(
+                          alpha: 0.45,
+                        ),
+                        child: Icon(
+                          Icons.restaurant_menu_rounded,
+                          size: 40,
+                          color: colorScheme.primary.withValues(alpha: 0.7),
+                        ),
+                      ),
+                    )
+                  else
+                    Container(
+                      color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+                      child: Icon(
+                        Icons.restaurant_menu_rounded,
+                        size: 40,
+                        color: colorScheme.primary.withValues(alpha: 0.7),
+                      ),
                     ),
-                  ),
                   if (recipe.isFavorite)
                     Positioned(
                       top: 8,

@@ -25,6 +25,12 @@ Widget _buildTestApp() {
           body: Center(child: Text('新規登録フォーム')),
         ),
       ),
+      GoRoute(
+        path: AppRoutes.recipeBookImport,
+        builder: (context, state) => const Scaffold(
+          body: Center(child: Text('レシピ本取り込み画面')),
+        ),
+      ),
     ],
   );
 
@@ -32,7 +38,7 @@ Widget _buildTestApp() {
 }
 
 void main() {
-  testWidgets('ボトムシートに3つの登録方法が表示されAI系は無効化されている', (tester) async {
+  testWidgets('ボトムシートに3つの登録方法が表示され、手動と写真・レシピ本が有効化されている', (tester) async {
     await tester.pumpWidget(_buildTestApp());
     await tester.pumpAndSettle();
 
@@ -65,7 +71,7 @@ void main() {
 
     expect(manualTile.enabled, isTrue);
     expect(urlTile.enabled, isFalse);
-    expect(photoTile.enabled, isFalse);
+    expect(photoTile.enabled, isTrue);
   });
 
   testWidgets('「手動で入力」をタップすると新規登録画面へ遷移する', (tester) async {
@@ -79,5 +85,19 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('新規登録フォーム'), findsOneWidget);
+  });
+
+  testWidgets('「写真・レシピ本から取り込み」をタップすると取り込み画面へ遷移する', (tester) async {
+    await tester.pumpWidget(_buildTestApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('開く'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('写真・レシピ本から取り込み'));
+    await tester.tap(find.text('写真・レシピ本から取り込み'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('レシピ本取り込み画面'), findsOneWidget);
   });
 }

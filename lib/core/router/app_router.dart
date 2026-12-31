@@ -7,6 +7,7 @@ import 'package:recipe_pocket/features/folders/presentation/folders_screen.dart'
 import 'package:recipe_pocket/features/home/presentation/home_screen.dart';
 import 'package:recipe_pocket/features/home/presentation/main_shell_screen.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
+import 'package:recipe_pocket/features/recipes/presentation/book_recipe_import_screen.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_detail_screen.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_form_screen.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
@@ -22,6 +23,7 @@ class AppRoutes {
   static const String folders = '/folders';
   static const String settings = '/settings';
   static const String recipeCreate = '/recipes/new';
+  static const String recipeBookImport = '/recipes/import/book';
   static const String recipeDetail = '/recipes/:id';
   static const String recipeEdit = '/recipes/:id/edit';
 
@@ -167,7 +169,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.recipeCreate,
         name: 'recipeCreate',
-        builder: (context, state) => const RecipeFormScreen(),
+        builder: (context, state) {
+          final extra = state.extra;
+          final prefill = extra is Recipe ? extra : null;
+          return RecipeFormScreen(
+            prefillRecipe: prefill,
+            initialSourceType: prefill?.sourceType ?? RecipeSourceType.manual,
+          );
+        },
+      ),
+      GoRoute(
+        path: AppRoutes.recipeBookImport,
+        name: 'recipeBookImport',
+        builder: (context, state) => const BookRecipeImportScreen(),
       ),
       GoRoute(
         path: AppRoutes.recipeDetail,

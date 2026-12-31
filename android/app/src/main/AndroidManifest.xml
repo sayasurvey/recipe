@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Release ビルドでの Firebase / Google Sign-In / 外部通信用 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- レシピ本写真のカメラ撮影用 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <application
         android:label="recipe_pocket"
         android:name="${applicationName}"

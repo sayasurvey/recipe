@@ -674,15 +674,6 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
                         : colorScheme.outline,
                   ),
                 ),
-              const SizedBox(width: 4),
-              Text(
-                _rating == null
-                    ? '未評価'
-                    : '${_rating!.toStringAsFixed(1)} / 5.0',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
             ],
           ),
           const SizedBox(height: 12),

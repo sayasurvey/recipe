@@ -47,26 +47,17 @@ class Ingredient {
     required this.id,
     required this.name,
     this.amount = '',
-    this.unit = '',
-    this.group,
-    this.note,
   });
 
   final String id;
   final String name;
   final String amount;
-  final String unit;
-  final String? group;
-  final String? note;
 
   factory Ingredient.fromMap(Map<String, dynamic> map, {String fallbackId = ''}) {
     return Ingredient(
       id: map['id'] as String? ?? fallbackId,
       name: map['name'] as String? ?? '',
       amount: map['amount']?.toString() ?? '',
-      unit: map['unit'] as String? ?? '',
-      group: _nullableTrimmed(map['group'] as String?),
-      note: _nullableTrimmed(map['note'] as String?),
     );
   }
 
@@ -74,17 +65,11 @@ class Ingredient {
     String? id,
     String? name,
     String? amount,
-    String? unit,
-    Object? group = _unset,
-    Object? note = _unset,
   }) {
     return Ingredient(
       id: id ?? this.id,
       name: name ?? this.name,
       amount: amount ?? this.amount,
-      unit: unit ?? this.unit,
-      group: identical(group, _unset) ? this.group : group as String?,
-      note: identical(note, _unset) ? this.note : note as String?,
     );
   }
 
@@ -93,9 +78,6 @@ class Ingredient {
       'id': id,
       'name': name.trim(),
       'amount': amount.trim(),
-      'unit': unit.trim(),
-      'group': _nullableTrimmed(group),
-      'note': _nullableTrimmed(note),
     };
   }
 
@@ -106,14 +88,11 @@ class Ingredient {
             runtimeType == other.runtimeType &&
             id == other.id &&
             name == other.name &&
-            amount == other.amount &&
-            unit == other.unit &&
-            group == other.group &&
-            note == other.note;
+            amount == other.amount;
   }
 
   @override
-  int get hashCode => Object.hash(id, name, amount, unit, group, note);
+  int get hashCode => Object.hash(id, name, amount);
 }
 
 /// レシピの調理手順1ステップを表すイミュータブルモデル。
@@ -227,9 +206,6 @@ class Recipe {
   static const int maxIngredients = 200;
   static const int maxIngredientNameLength = 200;
   static const int maxIngredientAmountLength = 100;
-  static const int maxIngredientUnitLength = 50;
-  static const int maxIngredientGroupLength = 100;
-  static const int maxIngredientNoteLength = 200;
   static const int maxSteps = 200;
   static const int maxStepInstructionLength = 2000;
   static const int maxStepNoteLength = 1000;

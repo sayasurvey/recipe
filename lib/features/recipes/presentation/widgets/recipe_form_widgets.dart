@@ -8,14 +8,8 @@ class IngredientFormItem {
     required this.id,
     String name = '',
     String amount = '',
-    String unit = '',
-    String group = '',
-    String note = '',
   }) : nameController = TextEditingController(text: name),
-       amountController = TextEditingController(text: amount),
-       unitController = TextEditingController(text: unit),
-       groupController = TextEditingController(text: group),
-       noteController = TextEditingController(text: note);
+       amountController = TextEditingController(text: amount);
 
   factory IngredientFormItem.fromIngredient(
     Ingredient ingredient, {
@@ -26,9 +20,6 @@ class IngredientFormItem {
       id: ingredient.id,
       name: ingredient.name,
       amount: ingredient.amount,
-      unit: ingredient.unit,
-      group: ingredient.group ?? '',
-      note: ingredient.note ?? '',
     );
   }
 
@@ -39,37 +30,22 @@ class IngredientFormItem {
   final String id;
   final TextEditingController nameController;
   final TextEditingController amountController;
-  final TextEditingController unitController;
-  final TextEditingController groupController;
-  final TextEditingController noteController;
-
-  bool get hasDetails =>
-      unitController.text.trim().isNotEmpty ||
-      groupController.text.trim().isNotEmpty ||
-      noteController.text.trim().isNotEmpty;
 
   bool get isCompletelyEmpty =>
       nameController.text.trim().isEmpty &&
-      amountController.text.trim().isEmpty &&
-      !hasDetails;
+      amountController.text.trim().isEmpty;
 
   Ingredient toIngredient() {
     return Ingredient(
       id: id,
       name: nameController.text.trim(),
       amount: amountController.text.trim(),
-      unit: unitController.text.trim(),
-      group: groupController.text.trim(),
-      note: noteController.text.trim(),
     );
   }
 
   void dispose() {
     nameController.dispose();
     amountController.dispose();
-    unitController.dispose();
-    groupController.dispose();
-    noteController.dispose();
   }
 }
 
@@ -204,10 +180,7 @@ class RecipeFormSectionHeader extends StatelessWidget {
 }
 
 /// 材料1行分の入力・並び替え・削除を提供するエディタ。
-///
-/// 手動入力時はシンプルな材料名・分量のみを表示し、AI取り込み等で
-/// `unit` / `group` / `note` が必要な場合は「詳細（任意）」から展開して編集・削除できる。
-class IngredientRowEditor extends StatefulWidget {
+class IngredientRowEditor extends StatelessWidget {
   const IngredientRowEditor({
     super.key,
     required this.index,
@@ -220,22 +193,8 @@ class IngredientRowEditor extends StatefulWidget {
   final VoidCallback onRemove;
 
   @override
-  State<IngredientRowEditor> createState() => _IngredientRowEditorState();
-}
-
-class _IngredientRowEditorState extends State<IngredientRowEditor> {
-  late bool _showDetails;
-
-  @override
-  void initState() {
-    super.initState();
-    _showDetails = widget.item.hasDetails;
-  }
-
-  @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final theme = Theme.of(context);
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -246,127 +205,56 @@ class _IngredientRowEditorState extends State<IngredientRowEditor> {
           color: colorScheme.outlineVariant.withValues(alpha: 0.7),
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
-            children: [
-              ReorderableDragStartListener(
-                index: widget.index,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Icon(
-                    Icons.drag_indicator_rounded,
-                    color: colorScheme.outline,
-                  ),
-                ),
+          ReorderableDragStartListener(
+            index: index,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Icon(
+                Icons.drag_indicator_rounded,
+                color: colorScheme.outline,
               ),
-              Expanded(
-                flex: 3,
-                child: TextFormField(
-                  controller: widget.item.nameController,
-                  maxLength: Recipe.maxIngredientNameLength,
-                  decoration: const InputDecoration(
-                    labelText: '材料名',
-                    hintText: '例: 鶏むね肉',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                    counterText: '',
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                flex: 2,
-                child: TextFormField(
-                  controller: widget.item.amountController,
-                  maxLength: Recipe.maxIngredientAmountLength,
-                  decoration: const InputDecoration(
-                    labelText: '分量',
-                    hintText: '例: 300g',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                    counterText: '',
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: '材料を削除',
-                onPressed: widget.onRemove,
-                icon: Icon(
-                  Icons.close_rounded,
-                  size: 20,
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          TextButton.icon(
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            onPressed: () => setState(() => _showDetails = !_showDetails),
-            icon: Icon(
-              _showDetails
-                  ? Icons.expand_less_rounded
-                  : Icons.expand_more_rounded,
-              size: 16,
-            ),
-            label: Text(
-              _showDetails ? '詳細を閉じる' : '詳細（単位・グループ・メモ）',
-              style: theme.textTheme.labelSmall,
             ),
           ),
-          if (_showDetails) ...[
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: widget.item.unitController,
-                    maxLength: Recipe.maxIngredientUnitLength,
-                    decoration: const InputDecoration(
-                      labelText: '単位',
-                      hintText: '例: g',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                      counterText: '',
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 2,
-                  child: TextFormField(
-                    controller: widget.item.groupController,
-                    maxLength: Recipe.maxIngredientGroupLength,
-                    decoration: const InputDecoration(
-                      labelText: 'グループ（任意）',
-                      hintText: '例: タレ',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                      counterText: '',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            TextFormField(
-              controller: widget.item.noteController,
-              maxLength: Recipe.maxIngredientNoteLength,
+          Expanded(
+            flex: 3,
+            child: TextFormField(
+              controller: item.nameController,
+              maxLength: Recipe.maxIngredientNameLength,
               decoration: const InputDecoration(
-                labelText: 'メモ（任意）',
-                hintText: '例: そぎ切りにしておく',
+                labelText: '材料名',
+                hintText: '例: 鶏むね肉',
                 isDense: true,
                 border: OutlineInputBorder(),
                 counterText: '',
               ),
             ),
-          ],
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 2,
+            child: TextFormField(
+              controller: item.amountController,
+              maxLength: Recipe.maxIngredientAmountLength,
+              decoration: const InputDecoration(
+                labelText: '分量',
+                hintText: '例: 300g',
+                isDense: true,
+                border: OutlineInputBorder(),
+                counterText: '',
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: '材料を削除',
+            onPressed: onRemove,
+            icon: Icon(
+              Icons.close_rounded,
+              size: 20,
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
         ],
       ),
     );

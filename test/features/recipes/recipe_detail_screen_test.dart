@@ -47,10 +47,7 @@ Recipe _sampleRecipe() {
       Ingredient(
         id: 'ing_1',
         name: '鶏むね肉',
-        amount: '300',
-        unit: 'g',
-        group: 'メイン',
-        note: 'そぎ切り',
+        amount: '300g',
       ),
     ],
     steps: [
@@ -122,12 +119,11 @@ void main() {
     expect(find.text('鶏むね肉のネギ塩だれ'), findsOneWidget);
     expect(find.text('2人前'), findsOneWidget);
     expect(find.text('15分'), findsOneWidget);
-    expect(find.text('4.5'), findsOneWidget);
+    expect(find.byIcon(Icons.star_rounded), findsNWidgets(5));
+    expect(find.text('4.5'), findsNothing);
     expect(find.text('Webサイト'), findsOneWidget);
     expect(find.text('https://example.com/recipe/1'), findsOneWidget);
-    expect(find.text('【メイン】'), findsOneWidget);
     expect(find.text('鶏むね肉'), findsOneWidget);
-    expect(find.text('そぎ切り'), findsOneWidget);
     expect(find.text('300g'), findsOneWidget);
     expect(find.text('鶏むね肉を切る'), findsOneWidget);
     expect(find.text('繊維を断つ'), findsOneWidget);

@@ -191,10 +191,7 @@ class _RecipeDetailBody extends StatelessWidget {
                         label: '${recipe.cookingTimeMinutes}分',
                       ),
                     if (recipe.rating != null)
-                      _InfoChip(
-                        icon: Icons.star_rounded,
-                        label: recipe.rating!.toStringAsFixed(1),
-                      ),
+                      _RatingChip(rating: recipe.rating!),
                     _InfoChip(
                       icon: Icons.source_outlined,
                       label: recipe.sourceType.label,
@@ -281,33 +278,14 @@ class _RecipeDetailBody extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (ingredient.group != null)
-                                  Text(
-                                    '【${ingredient.group}】',
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: colorScheme.primary,
-                                    ),
-                                  ),
-                                Text(
-                                  ingredient.name,
-                                  style: theme.textTheme.bodyLarge,
-                                ),
-                                if (ingredient.note != null)
-                                  Text(
-                                    ingredient.note!,
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                              ],
+                            child: Text(
+                              ingredient.name,
+                              style: theme.textTheme.bodyLarge,
                             ),
                           ),
                           const SizedBox(width: 12),
                           Text(
-                            '${ingredient.amount}${ingredient.unit}',
+                            ingredient.amount,
                             style: theme.textTheme.bodyLarge?.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
@@ -486,6 +464,43 @@ class _InfoChip extends StatelessWidget {
           const SizedBox(width: 4),
           Text(label),
         ],
+      ),
+    );
+  }
+}
+
+class _RatingChip extends StatelessWidget {
+  const _RatingChip({required this.rating});
+
+  final double rating;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final filledStars = rating.round().clamp(0, 5);
+    return Semantics(
+      label: '評価 $filledStars',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var star = 1; star <= 5; star++)
+              Icon(
+                star <= filledStars
+                    ? Icons.star_rounded
+                    : Icons.star_border_rounded,
+                size: 16,
+                color: star <= filledStars
+                    ? Colors.amber.shade700
+                    : colorScheme.outline,
+              ),
+          ],
+        ),
       ),
     );
   }

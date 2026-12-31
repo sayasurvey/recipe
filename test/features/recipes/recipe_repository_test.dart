@@ -213,7 +213,7 @@ void main() {
       title: 'カレーライス',
       servings: 4,
       cookingTimeMinutes: 30,
-      ingredients: [Ingredient(id: 'ing_1', name: '玉ねぎ', amount: '2', unit: '個')],
+      ingredients: [Ingredient(id: 'ing_1', name: '玉ねぎ', amount: '2個')],
       steps: [RecipeStep(order: 1, instruction: '玉ねぎを炒める')],
     );
 

@@ -298,38 +298,4 @@ void main() {
 
     expect(find.text('サーバーエラー'), findsOneWidget);
   });
-
-  testWidgets('材料の詳細（単位・グループ・メモ）を展開して編集・保存できる', (tester) async {
-    final fakeRepository = _FakeRecipeRepository();
-    await tester.pumpWidget(_buildTestApp(repository: fakeRepository));
-    await tester.pumpAndSettle();
-
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'レシピ名 *'),
-      '詳細材料テスト',
-    );
-    await tester.scrollUntilVisible(
-      find.text('詳細（単位・グループ・メモ）'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(find.text('詳細（単位・グループ・メモ）'));
-    await tester.pumpAndSettle();
-
-    await tester.enterText(find.widgetWithText(TextFormField, '材料名'), '醤油');
-    await tester.enterText(find.widgetWithText(TextFormField, '分量'), '大さじ1');
-    await tester.enterText(find.widgetWithText(TextFormField, '単位'), '杯');
-    await tester.enterText(find.widgetWithText(TextFormField, 'グループ（任意）'), 'タレ');
-    await tester.enterText(find.widgetWithText(TextFormField, 'メモ（任意）'), '減塩推奨');
-
-    await tester.tap(find.text('保存'));
-    await tester.pumpAndSettle();
-
-    final ingredient = fakeRepository.createdRecipe!.ingredients.single;
-    expect(ingredient.name, '醤油');
-    expect(ingredient.amount, '大さじ1');
-    expect(ingredient.unit, '杯');
-    expect(ingredient.group, 'タレ');
-    expect(ingredient.note, '減塩推奨');
-  });
 }

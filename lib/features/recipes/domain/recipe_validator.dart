@@ -138,17 +138,6 @@ class RecipeValidator {
       if (ingredient.amount.trim().length > Recipe.maxIngredientAmountLength) {
         return '分量は${Recipe.maxIngredientAmountLength}文字以内で入力してください。';
       }
-      if (ingredient.unit.trim().length > Recipe.maxIngredientUnitLength) {
-        return '単位は${Recipe.maxIngredientUnitLength}文字以内で入力してください。';
-      }
-      final group = ingredient.group?.trim();
-      if (group != null && group.length > Recipe.maxIngredientGroupLength) {
-        return 'グループは${Recipe.maxIngredientGroupLength}文字以内で入力してください。';
-      }
-      final note = ingredient.note?.trim();
-      if (note != null && note.length > Recipe.maxIngredientNoteLength) {
-        return '材料のメモは${Recipe.maxIngredientNoteLength}文字以内で入力してください。';
-      }
     }
 
     if (recipe.steps.length > Recipe.maxSteps) {

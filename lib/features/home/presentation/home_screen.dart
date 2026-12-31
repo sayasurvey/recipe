@@ -191,15 +191,23 @@ class _RecipeCard extends StatelessWidget {
                   Row(
                     children: [
                       if (recipe.rating != null) ...[
-                        Icon(
-                          Icons.star_rounded,
-                          size: 15,
-                          color: Colors.amber.shade700,
-                        ),
-                        const SizedBox(width: 2),
-                        Text(
-                          recipe.rating!.toStringAsFixed(1),
-                          style: theme.textTheme.labelSmall,
+                        Semantics(
+                          label: '評価 ${recipe.rating!.round().clamp(0, 5)}',
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (
+                                var star = 1;
+                                star <= recipe.rating!.round().clamp(0, 5);
+                                star++
+                              )
+                                Icon(
+                                  Icons.star_rounded,
+                                  size: 14,
+                                  color: Colors.amber.shade700,
+                                ),
+                            ],
+                          ),
                         ),
                         const SizedBox(width: 8),
                       ],

@@ -78,7 +78,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('カレーライス'), findsOneWidget);
-    expect(find.text('4.0'), findsOneWidget);
+    expect(find.byIcon(Icons.star_rounded), findsNWidgets(4));
+    expect(find.text('4.0'), findsNothing);
     expect(find.text('30分'), findsOneWidget);
     expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
 

@@ -59,6 +59,9 @@ class FirestoreAiUsageTracker implements AiUsageTracker {
         if (!snapshot.exists) {
           // firestore.rules の allow create は monthlyAiUsage 全カウント 0 を必須としているため、
           // まず 0 初期化ドキュメントを作成し、直後のトランザクションでカウントを加算する。
+          // NOTE: 通常はサインイン時に AuthService が users/{uid} を作成済みのためのフォールバック。
+          // 1 回目と 2 回目の間でアプリ終了・切断が起きた場合は 0 初期化のみ残って当回分が欠落し得るが、
+          // MVP のベストエフォート記録として許容する（厳格保証は Cloud Functions 移行時に対応）。
           transaction.set(userRef, {
             'monthlyAiUsage': MonthlyAiUsage(yearMonth: currentYearMonth).toMap(),
             'createdAt': FieldValue.serverTimestamp(),

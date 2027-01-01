@@ -761,14 +761,15 @@ void main() {
   testWidgets('ソフトリミット超過時は抽出処理中のステータスに警告が含まれる', (tester) async {
     final overLimitUser = AppUser(
       uid: 'u1',
-      monthlyAiUsage: const MonthlyAiUsage(
-        yearMonth: '2027-01',
+      monthlyAiUsage: MonthlyAiUsage(
+        yearMonth: MonthlyAiUsage.currentEmpty().yearMonth,
         extractCount: AiConfig.monthlyExtractSoftLimit,
         imageGenCount: AiConfig.monthlyImageGenSoftLimit,
         nutritionCount: 0,
       ),
     );
-    final fakeAi = _FakeRecipeAiService(singleRecipe: true);
+    final extractCompleter = Completer<List<ExtractedBookRecipe>>();
+    final fakeAi = _DelayedExtractAiService(extractCompleter);
 
     await tester.pumpWidget(
       _buildTestApp(aiService: fakeAi, appUser: overLimitUser),
@@ -778,6 +779,23 @@ void main() {
     await tester.tap(find.text('写真を選択'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('AIでレシピを読み取る'));
+    await tester.pump();
+
+    // 抽出処理中のステータスにソフトリミット警告が含まれる
+    expect(
+      find.textContaining(AiConfig.extractSoftLimitWarning),
+      findsOneWidget,
+    );
+
+    extractCompleter.complete([
+      const ExtractedBookRecipe(
+        recipe: Recipe(
+          id: '',
+          title: 'ソフトリミット検証レシピ',
+          sourceType: RecipeSourceType.book,
+        ),
+      ),
+    ]);
     await tester.pumpAndSettle();
 
     // 抽出自体はソフトリミットのためブロックされず完了する
@@ -955,8 +973,10 @@ void main() {
 
     final firstCall = controller.extractRecipes(bookTitleHint: '', bookPageHint: '');
     final secondCall = controller.extractRecipes(bookTitleHint: '', bookPageHint: '');
-    expect(slowAi.extractCallCount, 1);
     expect(container.read(bookRecipeImportControllerProvider).isBusy, isTrue);
+    // resolveCurrentUid(ref) の非同期解決後に AI 呼び出しが1回だけ開始される
+    await Future<void>.delayed(Duration.zero);
+    expect(slowAi.extractCallCount, 1);
 
     extractCompleter.complete(const [
       ExtractedBookRecipe(recipe: Recipe(id: '', title: '遅延レシピ')),
@@ -1018,6 +1038,40 @@ void main() {
     final err = await attachFuture;
     expect(err, isNull);
     expect(container.read(bookRecipeImportControllerProvider).isBusy, isFalse);
+  });
+
+  testWidgets('抽出待機中に画面を破棄しても完了後に利用回数が記録される', (tester) async {
+    final extractCompleter = Completer<List<ExtractedBookRecipe>>();
+    final fakeAi = _DelayedExtractAiService(extractCompleter);
+    final tracker = _RecordingAiUsageTracker();
+
+    await tester.pumpWidget(
+      _buildTestApp(aiService: fakeAi, usageTracker: tracker),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('写真を選択'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AIでレシピを読み取る'));
+    await tester.pump();
+    expect(fakeAi.extractCallCount, 1);
+
+    // AI 抽出完了前に画面を破棄（dispose）
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    extractCompleter.complete([
+      const ExtractedBookRecipe(
+        recipe: Recipe(
+          id: '',
+          title: '破棄後記録テストレシピ',
+          sourceType: RecipeSourceType.book,
+        ),
+      ),
+    ]);
+    await tester.pump();
+
+    expect(tracker.extractRecordCount, 1);
   });
 }
 

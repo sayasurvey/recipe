@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
@@ -228,9 +230,9 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
             siteName: fetched.site.label,
             pageTitle: fetched.pageTitle,
           );
-      // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず利用回数を記録する
+      // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず非同期で利用回数を記録する
       if (uid != null) {
-        await usageTracker.recordExtractUsage(uid);
+        unawaited(usageTracker.recordExtractUsage(uid));
       }
       if (!ref.mounted) {
         return;
@@ -355,9 +357,9 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
             style: state.selectedStyle,
             customPrompt: customPrompt,
           );
-      // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず利用回数を記録する
+      // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず非同期で利用回数を記録する
       if (uid != null) {
-        await usageTracker.recordImageGenUsage(uid);
+        unawaited(usageTracker.recordImageGenUsage(uid));
       }
       if (!ref.mounted) {
         return false;

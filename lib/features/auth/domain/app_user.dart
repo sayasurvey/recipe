@@ -112,7 +112,9 @@ class AppUser {
       email: data['email'] as String?,
       photoUrl: data['photoUrl'] as String?,
       monthlyAiUsage: MonthlyAiUsage.fromMap(
-        data['monthlyAiUsage'] as Map<String, dynamic>?,
+        data['monthlyAiUsage'] is Map
+            ? Map<String, dynamic>.from(data['monthlyAiUsage'] as Map)
+            : null,
       ),
       createdAt: (data['createdAt'] as Timestamp?)?.toDate(),
       updatedAt: (data['updatedAt'] as Timestamp?)?.toDate(),

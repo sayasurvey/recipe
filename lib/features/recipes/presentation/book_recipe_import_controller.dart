@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -357,9 +359,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
 
     try {
       final usageTracker = ref.read(aiUsageTrackerProvider);
-      final uid =
-          ref.read(authStateChangesProvider).value?.uid ??
-          await resolveCurrentUid(ref);
+      final uid = await resolveCurrentUid(ref);
       if (!ref.mounted) {
         return;
       }
@@ -370,9 +370,9 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
             bookTitleHint: bookTitleHint,
             bookPageHint: bookPageHint,
           );
-      // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず利用回数を記録する
+      // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず非同期で利用回数を記録する
       if (uid != null) {
-        await usageTracker.recordExtractUsage(uid);
+        unawaited(usageTracker.recordExtractUsage(uid));
       }
       if (!ref.mounted) {
         return;
@@ -432,10 +432,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
 
     try {
       final usageTracker = recordUsage ? ref.read(aiUsageTrackerProvider) : null;
-      final uid = recordUsage
-          ? (ref.read(authStateChangesProvider).value?.uid ??
-                await resolveCurrentUid(ref))
-          : null;
+      final uid = recordUsage ? await resolveCurrentUid(ref) : null;
       if (!ref.mounted) {
         return false;
       }
@@ -451,9 +448,9 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
             style: state.selectedStyle,
             customPrompt: customPrompt,
           );
-      // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず利用回数を記録する
+      // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず非同期で利用回数を記録する
       if (usageTracker != null && uid != null) {
-        await usageTracker.recordImageGenUsage(uid);
+        unawaited(usageTracker.recordImageGenUsage(uid));
       }
       if (!ref.mounted) {
         return false;
@@ -549,9 +546,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
           ? 'サムネイル画像を生成中... (0 / $total)（$usageWarning）'
           : 'サムネイル画像を生成中... (0 / $total)',
     );
-    final uid =
-        ref.read(authStateChangesProvider).value?.uid ??
-        await resolveCurrentUid(ref);
+    final uid = await resolveCurrentUid(ref);
     if (!ref.mounted) {
       return;
     }
@@ -581,15 +576,17 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
         },
       );
     } finally {
-      // 画面離脱（dispose）後も成功分の利用回数を確実に記録する
+      // 画面離脱（dispose）後も成功分の利用回数を非同期で記録する
       if (successCount > 0 && uid != null) {
-        try {
-          await usageTracker.recordImageGenUsage(uid, count: successCount);
-        } catch (e) {
-          if (kDebugMode) {
-            debugPrint('recordImageGenUsage skipped: $e');
-          }
-        }
+        unawaited(
+          usageTracker
+              .recordImageGenUsage(uid, count: successCount)
+              .catchError((Object e) {
+                if (kDebugMode) {
+                  debugPrint('recordImageGenUsage skipped: $e');
+                }
+              }),
+        );
       }
       if (ref.mounted) {
         state = state.copyWith(isGeneratingAll: false, statusMessage: null);

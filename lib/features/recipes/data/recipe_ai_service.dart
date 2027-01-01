@@ -355,19 +355,20 @@ class FirebaseRecipeAiService implements RecipeAiService {
   }) async {
     try {
       return await action();
-    } on RecipeAiFailure {
+    } on RecipeAiFailure catch (e) {
+      debugPrint('[AI_DEBUG] $operationName RecipeAiFailure code=${e.code} message=${e.message}');
       rethrow;
-    } on TimeoutException {
+    } on TimeoutException catch (e) {
+      debugPrint('[AI_DEBUG] $operationName TimeoutException: $e');
       throw RecipeAiFailure(timeoutMessage, code: RecipeAiErrorCode.timeout);
-    } on FirebaseAIException catch (e) {
+    } on FirebaseAIException catch (e, st) {
+      debugPrint('[AI_DEBUG] $operationName FirebaseAIException type=${e.runtimeType} message=${e.message}\n$st');
       throw RecipeAiFailure(
         mapFirebaseAiError(e, fallback: fallbackMessage),
         code: normalizeFirebaseAiErrorCode(e),
       );
     } catch (e, st) {
-      if (kDebugMode) {
-        debugPrint('$operationName error: $e\n$st');
-      }
+      debugPrint('[AI_DEBUG] $operationName unexpected error type=${e.runtimeType} error=$e\n$st');
       final detail = kDebugMode ? '\n\n[デバッグ詳細]\n$e' : '';
       throw RecipeAiFailure(
         '$unexpectedMessage$detail',
@@ -416,6 +417,9 @@ class FirebaseRecipeAiService implements RecipeAiService {
         }
       }
     }
+    debugPrint(
+      '[AI_DEBUG] extractGeneratedImage no image found. candidates=${response.candidates.length}, text=${response.text}',
+    );
     throw const RecipeAiFailure('画像を生成できませんでした。表現を変えて再試行してください。');
   }
 

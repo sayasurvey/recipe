@@ -343,8 +343,8 @@ void main() {
     final ai = _FakeAiService();
     final overLimitUser = AppUser(
       uid: 'u1',
-      monthlyAiUsage: const MonthlyAiUsage(
-        yearMonth: '2027-01',
+      monthlyAiUsage: MonthlyAiUsage(
+        yearMonth: MonthlyAiUsage.currentEmpty().yearMonth,
         extractCount: 0,
         imageGenCount: AiConfig.monthlyImageGenSoftLimit,
         nutritionCount: 0,
@@ -506,5 +506,64 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('画像生成待機中にシートを破棄しても完了後に利用回数が記録される', (tester) async {
+    final genCompleter = Completer<GeneratedRecipeImage>();
+    final ai = _FakeAiService(completer: genCompleter);
+    final tracker = _NoopAiUsageTracker();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateChangesProvider.overrideWith(
+            (ref) => Stream.value(_FakeUser()),
+          ),
+          recipeAiServiceProvider.overrideWithValue(ai),
+          recipeImageStorageProvider.overrideWithValue(_FakeImageStorage()),
+          recipeRepositoryProvider.overrideWithValue(_FakeRecipeRepository()),
+          aiUsageTrackerProvider.overrideWithValue(tracker),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) {
+                ref.watch(authStateChangesProvider);
+                return FilledButton(
+                  onPressed: () => showRecipeImageGenSheet(
+                    context,
+                    recipe: const Recipe(id: 'r1', title: 'カレー'),
+                  ),
+                  child: const Text('開く'),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('開く'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('画像を生成'));
+    await tester.tap(find.text('画像を生成'));
+    await tester.pump();
+    expect(ai.generateCount, 1);
+
+    // AI 生成完了前にウィジェットツリーごと破棄（dispose）
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    genCompleter.complete(
+      GeneratedRecipeImage(
+        bytes: _tinyPngBytes,
+        mimeType: 'image/png',
+        prompt: 'prompt',
+      ),
+    );
+    await tester.pump();
+
+    expect(tracker.recordedCounts, [1]);
   });
 }

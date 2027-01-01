@@ -1,4 +1,4 @@
-package com.example.recipe_pocket
+package com.myglean.recipe_pocket
 
 import io.flutter.embedding.android.FlutterActivity
 

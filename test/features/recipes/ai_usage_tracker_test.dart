@@ -78,10 +78,12 @@ class _FakeFirebaseFirestore extends Fake implements FirebaseFirestore {
   _FakeFirebaseFirestore({
     required this.snapshot,
     this.shouldThrow = false,
+    this.throwOnAttempt,
   });
 
   final _FakeDocumentSnapshot snapshot;
   final bool shouldThrow;
+  final int? throwOnAttempt;
   int runTransactionCount = 0;
   _FakeTransaction? lastTransaction;
 
@@ -97,7 +99,7 @@ class _FakeFirebaseFirestore extends Fake implements FirebaseFirestore {
     int maxAttempts = 5,
   }) async {
     runTransactionCount++;
-    if (shouldThrow) {
+    if (shouldThrow || runTransactionCount == throwOnAttempt) {
       throw FirebaseException(plugin: 'cloud_firestore', code: 'unavailable');
     }
     final tx = _FakeTransaction(snapshot);
@@ -230,5 +232,42 @@ void main() {
 
     await expectLater(tracker.recordExtractUsage('u1'), completes);
     await expectLater(tracker.recordImageGenUsage('u1', count: 2), completes);
+  });
+
+  test('ドキュメント未存在時の2回目トランザクションで例外が起きても呼び出し元へ投げない', () async {
+    final fakeDb = _FakeFirebaseFirestore(
+      snapshot: _FakeDocumentSnapshot(exists: false),
+      throwOnAttempt: 2,
+    );
+    final tracker = FirestoreAiUsageTracker(firestore: fakeDb);
+
+    await expectLater(tracker.recordExtractUsage('u1'), completes);
+    expect(fakeDb.runTransactionCount, 2);
+  });
+
+  test('recordImageGenUsage のデフォルト count: 1 でも月替わりリセット後に 1 として記録される', () async {
+    final fakeDb = _FakeFirebaseFirestore(
+      snapshot: _FakeDocumentSnapshot(
+        exists: true,
+        rawData: {
+          'monthlyAiUsage': {
+            'yearMonth': '2020-01',
+            'extractCount': 9,
+            'imageGenCount': 7,
+            'nutritionCount': 3,
+          },
+        },
+      ),
+    );
+    final tracker = FirestoreAiUsageTracker(firestore: fakeDb);
+
+    await tracker.recordImageGenUsage('u1');
+    final map =
+        fakeDb.lastTransaction!.updatedData!['monthlyAiUsage']
+            as Map<String, dynamic>;
+    expect(map['yearMonth'], currentYearMonth);
+    expect(map['extractCount'], 0);
+    expect(map['imageGenCount'], 1);
+    expect(map['nutritionCount'], 0);
   });
 }

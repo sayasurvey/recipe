@@ -395,14 +395,68 @@ describe('Firestore Security Rules', () => {
   });
 
   describe('users / monthlyAiUsage', () => {
-    it('初回作成は全カウント0で許可され、非0開始は拒否される', async () => {
+    const formatYm = (date) =>
+      `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+    const addUtcMonths = (date, offset) =>
+      new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 15));
+
+    const now = new Date();
+    const currentYm = formatYm(now);
+    const prevYm = formatYm(addUtcMonths(now, -1));
+    const twoMonthsAgoYm = formatYm(addUtcMonths(now, -2));
+
+    it('未認証ユーザー・他ユーザーによる create / update は拒否される', async () => {
+      const unauthDb = testEnv.unauthenticatedContext().firestore();
+      const bobDb = testEnv.authenticatedContext('bob').firestore();
+      const validPayload = {
+        monthlyAiUsage: {
+          yearMonth: currentYm,
+          extractCount: 0,
+          imageGenCount: 0,
+          nutritionCount: 0,
+        },
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      await assertFails(setDoc(doc(unauthDb, 'users/alice'), validPayload));
+      await assertFails(setDoc(doc(bobDb, 'users/alice'), validPayload));
+
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'users/alice'), {
+          monthlyAiUsage: {
+            yearMonth: currentYm,
+            extractCount: 0,
+            imageGenCount: 0,
+            nutritionCount: 0,
+          },
+          createdAt: Timestamp.fromDate(now),
+          updatedAt: Timestamp.fromDate(now),
+        });
+      });
+
+      const updatePayload = {
+        monthlyAiUsage: {
+          yearMonth: currentYm,
+          extractCount: 1,
+          imageGenCount: 0,
+          nutritionCount: 0,
+        },
+        updatedAt: serverTimestamp(),
+      };
+      await assertFails(updateDoc(doc(unauthDb, 'users/alice'), updatePayload));
+      await assertFails(updateDoc(doc(bobDb, 'users/alice'), updatePayload));
+    });
+
+    it('初回作成は全カウント0で許可され、非0開始・必須欠落・余剰フィールド・不正yearMonthは拒否される', async () => {
       const db = testEnv.authenticatedContext('alice').firestore();
       const userRef = doc(db, 'users/alice');
 
+      // 非0開始は拒否
       await assertFails(
         setDoc(userRef, {
           monthlyAiUsage: {
-            yearMonth: '2027-01',
+            yearMonth: currentYm,
             extractCount: 1,
             imageGenCount: 0,
             nutritionCount: 0,
@@ -412,10 +466,55 @@ describe('Firestore Security Rules', () => {
         }),
       );
 
+      // 不正な yearMonth 形式は拒否
+      for (const badYm of ['2027-13', '2027-1', 'invalid']) {
+        await assertFails(
+          setDoc(userRef, {
+            monthlyAiUsage: {
+              yearMonth: badYm,
+              extractCount: 0,
+              imageGenCount: 0,
+              nutritionCount: 0,
+            },
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
+        );
+      }
+
+      // 必須フィールド欠落は拒否
+      await assertFails(
+        setDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: currentYm,
+            extractCount: 0,
+            imageGenCount: 0,
+          },
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // 余剰フィールド追加は拒否
+      await assertFails(
+        setDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: currentYm,
+            extractCount: 0,
+            imageGenCount: 0,
+            nutritionCount: 0,
+            extraField: 1,
+          },
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // 正常作成は許可
       await assertSucceeds(
         setDoc(userRef, {
           monthlyAiUsage: {
-            yearMonth: '2027-01',
+            yearMonth: currentYm,
             extractCount: 0,
             imageGenCount: 0,
             nutritionCount: 0,
@@ -426,12 +525,12 @@ describe('Firestore Security Rules', () => {
       );
     });
 
-    it('同月の加算更新と月替わりリセット更新を許可し、同月の減少は拒否する', async () => {
-      const initialTime = Timestamp.fromDate(new Date('2026-12-01T00:00:00Z'));
+    it('同月の加算更新と月替わりリセット更新を許可し、同月の減少・yearMonth往復リセット・未来月ジャンプは拒否する', async () => {
+      const initialTime = Timestamp.fromDate(addUtcMonths(now, -1));
       await testEnv.withSecurityRulesDisabled(async (ctx) => {
         await setDoc(doc(ctx.firestore(), 'users/alice'), {
           monthlyAiUsage: {
-            yearMonth: '2026-12',
+            yearMonth: prevYm,
             extractCount: 2,
             imageGenCount: 3,
             nutritionCount: 1,
@@ -444,12 +543,38 @@ describe('Firestore Security Rules', () => {
       const db = testEnv.authenticatedContext('alice').firestore();
       const userRef = doc(db, 'users/alice');
 
-      // 同月の減少は拒否
+      // 未来月ジャンプ（リセット回避）は拒否
       await assertFails(
         updateDoc(userRef, {
           monthlyAiUsage: {
-            yearMonth: '2026-12',
-            extractCount: 1,
+            yearMonth: '2099-01',
+            extractCount: 0,
+            imageGenCount: 0,
+            nutritionCount: 0,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // 過去月への巻き戻し（リセット回避）は拒否
+      await assertFails(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: twoMonthsAgoYm,
+            extractCount: 0,
+            imageGenCount: 0,
+            nutritionCount: 0,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // 月替わりリセット＋加算（前月→当月）は許可
+      await assertSucceeds(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: currentYm,
+            extractCount: 2,
             imageGenCount: 3,
             nutritionCount: 1,
           },
@@ -457,11 +582,46 @@ describe('Firestore Security Rules', () => {
         }),
       );
 
-      // 同月の増加は許可
+      // 同月（当月）の各カウント減少は拒否
+      await assertFails(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: currentYm,
+            extractCount: 1,
+            imageGenCount: 3,
+            nutritionCount: 1,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+      await assertFails(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: currentYm,
+            extractCount: 2,
+            imageGenCount: 2,
+            nutritionCount: 1,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+      await assertFails(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: currentYm,
+            extractCount: 2,
+            imageGenCount: 3,
+            nutritionCount: 0,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // 当月の増加は許可
       await assertSucceeds(
         updateDoc(userRef, {
           monthlyAiUsage: {
-            yearMonth: '2026-12',
+            yearMonth: currentYm,
             extractCount: 3,
             imageGenCount: 3,
             nutritionCount: 1,
@@ -470,11 +630,51 @@ describe('Firestore Security Rules', () => {
         }),
       );
 
-      // 月替わりリセット＋加算は許可
+      // 当月から前月へ巻き戻しての往復リセットは拒否
+      await assertFails(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: prevYm,
+            extractCount: 0,
+            imageGenCount: 0,
+            nutritionCount: 0,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+    });
+
+    it('既存の monthlyAiUsage が不正な型でも有効な当月データでリカバリ更新できる', async () => {
+      const initialTime = Timestamp.fromDate(now);
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'users/alice'), {
+          monthlyAiUsage: 'invalid',
+          createdAt: initialTime,
+          updatedAt: initialTime,
+        });
+      });
+
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const userRef = doc(db, 'users/alice');
+
+      // リカバリでも未来月ジャンプは拒否
+      await assertFails(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: '2099-01',
+            extractCount: 0,
+            imageGenCount: 1,
+            nutritionCount: 0,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // 有効な当月データでの上書きリカバリは許可
       await assertSucceeds(
         updateDoc(userRef, {
           monthlyAiUsage: {
-            yearMonth: '2027-01',
+            yearMonth: currentYm,
             extractCount: 0,
             imageGenCount: 1,
             nutritionCount: 0,

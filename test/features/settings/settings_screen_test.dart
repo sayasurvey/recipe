@@ -172,4 +172,49 @@ void main() {
 
     expect(find.textContaining('個人の私的利用'), findsNothing);
   });
+
+  testWidgets('currentAppUserProvider がロード中・エラー時は当月0回としてフォールバック表示される', (
+    WidgetTester tester,
+  ) async {
+    final currentYearMonth = MonthlyAiUsage.currentEmpty().yearMonth;
+    final user = _FakeSettingsUser();
+
+    // ロード中
+    final loadingController = StreamController<AppUser?>();
+    addTearDown(loadingController.close);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authServiceProvider.overrideWithValue(fakeAuthService),
+          authStateChangesProvider.overrideWith((ref) => Stream.value(user)),
+          currentAppUserProvider.overrideWith(
+            (ref) => loadingController.stream,
+          ),
+        ],
+        child: const MaterialApp(home: SettingsScreen()),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('今月の AI 利用回数（$currentYearMonth）'), findsOneWidget);
+    expect(find.text('0'), findsNWidgets(3));
+
+    // エラー時
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authServiceProvider.overrideWithValue(fakeAuthService),
+          authStateChangesProvider.overrideWith((ref) => Stream.value(user)),
+          currentAppUserProvider.overrideWith(
+            (ref) => Stream<AppUser?>.error(Exception('load failed')),
+          ),
+        ],
+        child: const MaterialApp(home: SettingsScreen()),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('今月の AI 利用回数（$currentYearMonth）'), findsOneWidget);
+    expect(find.text('0'), findsNWidgets(3));
+  });
 }

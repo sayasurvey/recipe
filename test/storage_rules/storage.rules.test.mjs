@@ -29,12 +29,16 @@ beforeEach(async () => {
   await testEnv.clearStorage();
 });
 
-test('本人は5MB未満の画像ファイルをアップロード・取得・削除できる', async () => {
+test('本人は5MB未満の画像ファイルをアップロード・上書き・取得・削除できる', async () => {
   const storage = testEnv.authenticatedContext('alice').storage();
   const fileRef = ref(storage, 'users/alice/recipes/r1.jpg');
 
   await assertSucceeds(
     uploadBytes(fileRef, new Uint8Array([1, 2, 3]), { contentType: 'image/jpeg' }),
+  );
+  // 上書き（update）
+  await assertSucceeds(
+    uploadBytes(fileRef, new Uint8Array([4, 5, 6]), { contentType: 'image/jpeg' }),
   );
   await assertSucceeds(getBytes(fileRef));
   await assertSucceeds(deleteObject(fileRef));
@@ -102,15 +106,23 @@ test('画像以外の contentType・SVG および 5MB 以上のファイルは�
   );
 });
 
-test('users/{uid}/ 以外のパスへのアクセスは拒否される', async () => {
+test('users/{uid}/recipes/ 以外のパスへのアクセスは拒否される', async () => {
   const storage = testEnv.authenticatedContext('alice').storage();
   const rootRef = ref(storage, 'recipes/r1.jpg');
   const otherPrefixRef = ref(storage, 'public/r1.jpg');
+  const otherUserSubdirRef = ref(storage, 'users/alice/other/x.jpg');
+  const nestedRecipeRef = ref(storage, 'users/alice/recipes/sub/r1.jpg');
 
   await assertFails(
     uploadBytes(rootRef, new Uint8Array([1, 2, 3]), { contentType: 'image/jpeg' }),
   );
   await assertFails(
     uploadBytes(otherPrefixRef, new Uint8Array([1, 2, 3]), { contentType: 'image/jpeg' }),
+  );
+  await assertFails(
+    uploadBytes(otherUserSubdirRef, new Uint8Array([1, 2, 3]), { contentType: 'image/jpeg' }),
+  );
+  await assertFails(
+    uploadBytes(nestedRecipeRef, new Uint8Array([1, 2, 3]), { contentType: 'image/jpeg' }),
   );
 });

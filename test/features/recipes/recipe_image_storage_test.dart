@@ -46,6 +46,7 @@ class _PassThroughCompressor implements RecipeImageCompressor {
   Future<CompressedImageData> compressForUpload({
     required Uint8List bytes,
     required String mimeType,
+    int? maxDimension,
   }) async {
     return CompressedImageData(bytes: bytes, mimeType: mimeType);
   }
@@ -59,6 +60,7 @@ class _FixedOutputCompressor implements RecipeImageCompressor {
   Future<CompressedImageData> compressForUpload({
     required Uint8List bytes,
     required String mimeType,
+    int? maxDimension,
   }) async {
     return output;
   }
@@ -237,6 +239,15 @@ void main() {
       expect(capturedHeight, 512);
       expect(result.bytes, _validPngBytes);
       expect(result.mimeType, 'image/png');
+
+      // maxDimension を指定した場合はその長辺上限（OCR 用 1600px 等）で計算する
+      await compressor.compressForUpload(
+        bytes: _validPngBytes,
+        mimeType: 'image/png',
+        maxDimension: AiConfig.ocrImageMaxDimension,
+      );
+      expect(capturedWidth, 1600);
+      expect(capturedHeight, 800);
     });
 
     test('readPickedPhoto は XFile からバイト列と MIME を読み取る', () async {

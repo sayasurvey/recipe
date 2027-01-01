@@ -178,38 +178,28 @@ class FirebaseRecipeAiService implements RecipeAiService {
       ...validatedParts,
     ];
 
-    try {
-      final generate = extractGenerateContent ?? _extractModel.generateContent;
-      final response = await generate([
-        Content.multi(parts),
-      ]).timeout(AiConfig.extractTimeout);
-      final responseText = response.text;
-      if (responseText == null || responseText.trim().isEmpty) {
-        throw const RecipeAiFailure('AIから抽出結果が返されませんでした。写真を確認して再試行してください。');
-      }
-      return parseExtractedBookRecipes(
-        responseText,
-        bookTitleHint: safeBookTitle,
-        bookPageHint: safeBookPage,
-      );
-    } on RecipeAiFailure {
-      rethrow;
-    } on TimeoutException {
-      throw const RecipeAiFailure('レシピの読み取りがタイムアウトしました。通信環境を確認して再試行してください。');
-    } on FirebaseAIException catch (e) {
-      throw RecipeAiFailure(
-        mapFirebaseAiError(e, fallback: 'レシピの読み取りに失敗しました。'),
-        code: e.message,
-      );
-    } catch (e, st) {
-      if (kDebugMode) {
-        debugPrint('extractRecipesFromBookPhotos error: $e\n$st');
-      }
-      final detail = kDebugMode ? '\n\n[デバッグ詳細]\n$e' : '';
-      throw RecipeAiFailure(
-        'レシピの読み取りに失敗しました。通信環境を確認して再試行してください。$detail',
-      );
-    }
+    return _executeWithErrorHandling(
+      operationName: 'extractRecipesFromBookPhotos',
+      timeout: AiConfig.extractTimeout,
+      timeoutMessage: 'レシピの読み取りがタイムアウトしました。通信環境を確認して再試行してください。',
+      fallbackMessage: 'レシピの読み取りに失敗しました。',
+      unexpectedMessage: 'レシピの読み取りに失敗しました。通信環境を確認して再試行してください。',
+      action: () async {
+        final generate = extractGenerateContent ?? _extractModel.generateContent;
+        final response = await generate([
+          Content.multi(parts),
+        ]).timeout(AiConfig.extractTimeout);
+        final responseText = response.text;
+        if (responseText == null || responseText.trim().isEmpty) {
+          throw const RecipeAiFailure('AIから抽出結果が返されませんでした。写真を確認して再試行してください。');
+        }
+        return parseExtractedBookRecipes(
+          responseText,
+          bookTitleHint: safeBookTitle,
+          bookPageHint: safeBookPage,
+        );
+      },
+    );
   }
 
   @override
@@ -242,29 +232,48 @@ class FirebaseRecipeAiService implements RecipeAiService {
       ...validatedReferenceParts,
     ];
 
+    return _executeWithErrorHandling(
+      operationName: 'generateRecipeThumbnail',
+      timeout: AiConfig.imageGenTimeout,
+      timeoutMessage: '画像生成がタイムアウトしました。通信環境を確認して再試行してください。',
+      fallbackMessage: 'サムネイル画像の生成に失敗しました。',
+      unexpectedMessage: 'サムネイル画像の生成に失敗しました。通信環境を確認して再試行してください。',
+      action: () async {
+        final generate = imageGenerateContent ?? _imageGenModel.generateContent;
+        final response = await generate([
+          Content.multi(parts),
+        ]).timeout(AiConfig.imageGenTimeout);
+        return extractGeneratedImage(response, prompt: prompt);
+      },
+    );
+  }
+
+  /// AI 呼び出し時の共通例外ハンドリング・エラー正規化ヘルパー。
+  Future<T> _executeWithErrorHandling<T>({
+    required String operationName,
+    required Duration timeout,
+    required String timeoutMessage,
+    required String fallbackMessage,
+    required String unexpectedMessage,
+    required Future<T> Function() action,
+  }) async {
     try {
-      final generate = imageGenerateContent ?? _imageGenModel.generateContent;
-      final response = await generate([
-        Content.multi(parts),
-      ]).timeout(AiConfig.imageGenTimeout);
-      return extractGeneratedImage(response, prompt: prompt);
+      return await action();
     } on RecipeAiFailure {
       rethrow;
     } on TimeoutException {
-      throw const RecipeAiFailure('画像生成がタイムアウトしました。通信環境を確認して再試行してください。');
+      throw RecipeAiFailure(timeoutMessage, code: 'timeout');
     } on FirebaseAIException catch (e) {
       throw RecipeAiFailure(
-        mapFirebaseAiError(e, fallback: 'サムネイル画像の生成に失敗しました。'),
-        code: e.message,
+        mapFirebaseAiError(e, fallback: fallbackMessage),
+        code: normalizeFirebaseAiErrorCode(e),
       );
     } catch (e, st) {
       if (kDebugMode) {
-        debugPrint('generateRecipeThumbnail error: $e\n$st');
+        debugPrint('$operationName error: $e\n$st');
       }
       final detail = kDebugMode ? '\n\n[デバッグ詳細]\n$e' : '';
-      throw RecipeAiFailure(
-        'サムネイル画像の生成に失敗しました。通信環境を確認して再試行してください。$detail',
-      );
+      throw RecipeAiFailure('$unexpectedMessage$detail', code: 'unknown');
     }
   }
 
@@ -283,7 +292,9 @@ class FirebaseRecipeAiService implements RecipeAiService {
     return InlineDataPart(detectedMime, photo.bytes);
   }
 
-  /// 生成レスポンスから最初の画像データを抽出する。
+  /// 生成レスポンスから最初の有効な画像データを抽出する。
+  ///
+  /// プレビュー時の安全性確保のため、マジックバイトで許可形式（JPEG / PNG / WebP）を検証する。
   static GeneratedRecipeImage extractGeneratedImage(
     GenerateContentResponse response, {
     required String prompt,
@@ -291,9 +302,16 @@ class FirebaseRecipeAiService implements RecipeAiService {
     for (final candidate in response.candidates) {
       for (final part in candidate.content.parts) {
         if (part is InlineDataPart && part.bytes.isNotEmpty) {
+          final detectedMime = detectImageMimeTypeFromBytes(part.bytes);
+          if (detectedMime == null) {
+            throw const RecipeAiFailure(
+              '生成された画像形式に対応していません（JPEG / PNG / WebP のみ）。再試行してください。',
+              code: 'unsupported_image_format',
+            );
+          }
           return GeneratedRecipeImage(
             bytes: part.bytes,
-            mimeType: part.mimeType.isNotEmpty ? part.mimeType : 'image/png',
+            mimeType: detectedMime,
             prompt: prompt,
           );
         }
@@ -334,6 +352,21 @@ class FirebaseRecipeAiService implements RecipeAiService {
     );
   }
 
+  /// [FirebaseAIException] を正規化された識別子コードへ変換する。
+  static String normalizeFirebaseAiErrorCode(FirebaseAIException error) {
+    final msg = error.message.toLowerCase();
+    if (msg.contains('quota') || msg.contains('resource_exhausted')) {
+      return 'quota_exceeded';
+    }
+    if (msg.contains('permission') || msg.contains('app check')) {
+      return 'permission_denied';
+    }
+    if (msg.contains('not found') || msg.contains('model')) {
+      return 'model_not_found';
+    }
+    return 'ai_error';
+  }
+
   /// [FirebaseAIException] をユーザー向け日本語メッセージへ変換する。
   static String mapFirebaseAiError(
     FirebaseAIException error, {
@@ -345,16 +378,12 @@ class FirebaseRecipeAiService implements RecipeAiService {
     final detail = kDebugMode && error.message.trim().isNotEmpty
         ? '\n\n[デバッグ詳細]\n${error.message.trim()}'
         : '';
-    final msg = error.message.toLowerCase();
-    if (msg.contains('quota') || msg.contains('resource_exhausted')) {
-      return 'AIの利用上限に達しています。しばらく待ってから再試行してください。$detail';
-    }
-    if (msg.contains('permission') || msg.contains('app check')) {
-      return 'AIサービスへのアクセス権限が確認できませんでした。Firebase設定を確認してください。$detail';
-    }
-    if (msg.contains('not found') || msg.contains('model')) {
-      return '指定されたAIモデルが利用できませんでした。設定を確認してください。$detail';
-    }
-    return '$fallback$detail';
+    return switch (normalizeFirebaseAiErrorCode(error)) {
+      'quota_exceeded' => 'AIの利用上限に達しています。しばらく待ってから再試行してください。$detail',
+      'permission_denied' =>
+        'AIサービスへのアクセス権限が確認できませんでした。Firebase設定を確認してください。$detail',
+      'model_not_found' => '指定されたAIモデルが利用できませんでした。設定を確認してください。$detail',
+      _ => '$fallback$detail',
+    };
   }
 }

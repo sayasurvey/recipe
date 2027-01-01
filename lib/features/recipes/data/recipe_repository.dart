@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:recipe_pocket/core/constants/firestore_collections.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe_validator.dart';
 
@@ -134,6 +135,17 @@ class RecipeRepository {
     if (!isValidDocumentId(recipeId)) {
       throw const RecipeFailure('更新対象のレシピが見つかりません。');
     }
+    final normalizedUrl = imageUrl.trim();
+    if (!isSafeImageUrl(normalizedUrl)) {
+      throw const RecipeFailure('画像URLが不正です。');
+    }
+    final normalizedStoragePath = imageStoragePath.trim();
+    final expectedPrefix = 'users/$uid/recipes/';
+    if (normalizedStoragePath.isEmpty ||
+        !normalizedStoragePath.startsWith(expectedPrefix) ||
+        normalizedStoragePath.contains('..')) {
+      throw const RecipeFailure('画像保存パスが不正です。');
+    }
     final trimmedPrompt = imagePrompt?.trim();
     final safePrompt = (trimmedPrompt == null || trimmedPrompt.isEmpty)
         ? null
@@ -143,8 +155,8 @@ class RecipeRepository {
 
     try {
       await _recipesCollection(uid).doc(recipeId).update({
-        'imageUrl': imageUrl.trim(),
-        'imageStoragePath': imageStoragePath.trim(),
+        'imageUrl': normalizedUrl,
+        'imageStoragePath': normalizedStoragePath,
         'imageSource': imageSource.value,
         'imagePrompt': safePrompt,
         'updatedAt': FieldValue.serverTimestamp(),

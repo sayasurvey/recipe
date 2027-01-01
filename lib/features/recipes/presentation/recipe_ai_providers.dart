@@ -69,10 +69,7 @@ class RecipeImageUpdater {
     required String mimeType,
     required String prompt,
   }) async {
-    final currentUser =
-        _ref.read(authStateChangesProvider).value ??
-        await _ref.read(authStateChangesProvider.future);
-    final uid = currentUser?.uid;
+    final uid = await resolveCurrentUid(_ref);
     if (uid == null) {
       throw const RecipeFailure('ログイン状態を確認できませんでした。再度ログインしてください。');
     }
@@ -115,10 +112,7 @@ class RecipeImageUpdater {
     required Recipe recipe,
     GeneratedRecipeImage? thumbnail,
   }) async {
-    final currentUser =
-        _ref.read(authStateChangesProvider).value ??
-        await _ref.read(authStateChangesProvider.future);
-    final uid = currentUser?.uid;
+    final uid = await resolveCurrentUid(_ref);
     if (uid == null) {
       throw const RecipeFailure('ログイン状態を確認できませんでした。再度ログインしてください。');
     }

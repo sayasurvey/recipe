@@ -61,7 +61,8 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
       if (file == null || !mounted) {
         return;
       }
-      final photo = await readPickedPhoto(file);
+      final compressor = ref.read(recipeImageCompressorProvider);
+      final photo = await readPickedPhoto(file, compressor: compressor);
       if (!mounted) {
         return;
       }
@@ -88,8 +89,6 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
       _errorMessage = null;
     });
 
-    final uid = ref.read(authStateChangesProvider).value?.uid;
-
     try {
       final generated = await ref
           .read(recipeAiServiceProvider)
@@ -99,13 +98,29 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
             style: _selectedStyle,
             customPrompt: _customPromptController.text,
           );
+      // メモリ滞留を抑えるため、非圧縮バイト列は状態保持前にリサイズ・圧縮する
+      final compressedPreview = await ref
+          .read(recipeImageCompressorProvider)
+          .compressForUpload(
+            bytes: generated.bytes,
+            mimeType: generated.mimeType,
+          );
+      final storedPreview = GeneratedRecipeImage(
+        bytes: compressedPreview.bytes,
+        mimeType: compressedPreview.mimeType,
+        prompt: generated.prompt,
+      );
+      final user =
+          ref.read(authStateChangesProvider).value ??
+          await ref.read(authStateChangesProvider.future);
+      final uid = user?.uid;
       if (uid != null) {
         await ref.read(aiUsageTrackerProvider).recordImageGenUsage(uid);
       }
       if (!mounted) {
         return;
       }
-      setState(() => _preview = generated);
+      setState(() => _preview = storedPreview);
     } on RecipeAiFailure catch (e) {
       if (!mounted) {
         return;

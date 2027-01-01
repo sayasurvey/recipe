@@ -21,6 +21,9 @@ class AiConfig {
   /// `image_picker` でのリサイズ上限（長辺ピクセル目安・仕様書 6.3 準拠）。
   static const double pickerMaxImageDimension = 1600;
 
+  /// OCR 取り込み時の画像圧縮上限（長辺ピクセル目安・文字認識精度維持のため 1600px）。
+  static const int ocrImageMaxDimension = 1600;
+
   /// `image_picker` での JPEG 圧縮品質（仕様書 6.3 準拠）。
   static const int pickerImageQuality = 85;
 

@@ -194,7 +194,11 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
         return;
       }
       final compressor = ref.read(recipeImageCompressorProvider);
-      final photo = await readPickedPhoto(file, compressor: compressor);
+      final photo = await readPickedPhoto(
+        file,
+        compressor: compressor,
+        maxDimension: AiConfig.ocrImageMaxDimension,
+      );
       if (!ref.mounted) {
         return;
       }
@@ -233,10 +237,21 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
         return;
       }
       final compressor = ref.read(recipeImageCompressorProvider);
-      final added = await Future.wait(
-        files.take(remaining).map(
-          (file) => readPickedPhoto(file, compressor: compressor),
-        ),
+      final targetFiles = files.take(remaining).toList(growable: false);
+      final added = <RecipePhotoInput>[];
+      // 低スペック端末での一時的なメモリスパイクを抑えるため、並列数を制限して読み込み・圧縮する
+      await runWithConcurrencyLimit<XFile>(
+        items: targetFiles,
+        concurrencyLimit: 2,
+        shouldContinue: () => ref.mounted,
+        task: (file) async {
+          final photo = await readPickedPhoto(
+            file,
+            compressor: compressor,
+            maxDimension: AiConfig.ocrImageMaxDimension,
+          );
+          added.add(photo);
+        },
       );
       if (!ref.mounted) {
         return;
@@ -305,6 +320,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
 
   /// 「フォームで編集」から戻った際、生成済みサムネイルがあれば対象レシピへ保存する。
   ///
+  /// 実行中は `isSaving` を立てて画面全体の操作を抑止し、状態競合を防止する。
   /// 失敗した場合はユーザー向けエラーメッセージを返す（成功またはサムネなしは `null`）。
   Future<String?> attachThumbnailToSavedRecipe(
     int index,
@@ -318,6 +334,10 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     if (thumbnail == null) {
       return null;
     }
+    state = state.copyWith(
+      isSaving: true,
+      statusMessage: 'サムネイル画像を保存しています...',
+    );
     try {
       await ref.read(recipeImageUpdaterProvider).saveGeneratedThumbnail(
         recipe: candidate.extracted.recipe.copyWith(id: recipeId),
@@ -333,6 +353,10 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
         debugPrint('attachThumbnailToSavedRecipe error: $e\n$st');
       }
       return 'サムネイル画像の保存に失敗しました。';
+    } finally {
+      if (ref.mounted) {
+        state = state.copyWith(isSaving: false, statusMessage: null);
+      }
     }
   }
 
@@ -347,7 +371,6 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       return;
     }
 
-    final uid = ref.read(authStateChangesProvider).value?.uid;
     final usageWarning = _checkMonthlyExtractLimit();
 
     state = state.copyWith(
@@ -366,6 +389,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
             bookTitleHint: bookTitleHint,
             bookPageHint: bookPageHint,
           );
+      final uid = await resolveCurrentUid(ref);
       if (uid != null) {
         await ref.read(aiUsageTrackerProvider).recordExtractUsage(uid);
       }
@@ -416,7 +440,6 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       return false;
     }
 
-    final uid = ref.read(authStateChangesProvider).value?.uid;
     final usageWarning = _checkMonthlyImageGenLimit();
     _updateCandidate(
       index,
@@ -451,8 +474,11 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
         mimeType: compressedThumb.mimeType,
         prompt: generated.prompt,
       );
-      if (recordUsage && uid != null) {
-        await ref.read(aiUsageTrackerProvider).recordImageGenUsage(uid);
+      if (recordUsage) {
+        final uid = await resolveCurrentUid(ref);
+        if (uid != null) {
+          await ref.read(aiUsageTrackerProvider).recordImageGenUsage(uid);
+        }
       }
       if (!ref.mounted) {
         return false;
@@ -520,7 +546,6 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       return;
     }
 
-    final uid = ref.read(authStateChangesProvider).value?.uid;
     final usageWarning = _checkMonthlyImageGenLimit();
     final total = targetIndices.length;
     var completed = 0;
@@ -559,10 +584,13 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
         },
       );
     } finally {
-      if (uid != null && successCount > 0) {
-        await ref
-            .read(aiUsageTrackerProvider)
-            .recordImageGenUsage(uid, count: successCount);
+      if (successCount > 0) {
+        final uid = await resolveCurrentUid(ref);
+        if (uid != null) {
+          await ref
+              .read(aiUsageTrackerProvider)
+              .recordImageGenUsage(uid, count: successCount);
+        }
       }
       if (ref.mounted) {
         state = state.copyWith(isGeneratingAll: false, statusMessage: null);
@@ -600,6 +628,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     await runWithConcurrencyLimit<int>(
       items: targetIndices,
       concurrencyLimit: AiConfig.maxParallelRecipeSave,
+      // 1件失敗した時点で後続の新規保存開始を止める（既に開始済みの並列タスクは整合性のため完了させる）
       shouldContinue: () => ref.mounted && firstErrorMessage == null,
       task: (index) async {
         final candidate = state.candidates[index];

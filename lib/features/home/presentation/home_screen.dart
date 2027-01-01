@@ -154,26 +154,12 @@ class _RecipeCard extends StatelessWidget {
                       imageUrl: recipe.imageUrl!,
                       fit: BoxFit.cover,
                       memCacheWidth: 400,
-                      errorWidget: (_, _, _) => Container(
-                        color: colorScheme.primaryContainer.withValues(
-                          alpha: 0.45,
-                        ),
-                        child: Icon(
-                          Icons.restaurant_menu_rounded,
-                          size: 40,
-                          color: colorScheme.primary.withValues(alpha: 0.7),
-                        ),
-                      ),
+                      placeholder: (_, _) => _buildImagePlaceholder(colorScheme),
+                      errorWidget: (_, _, _) =>
+                          _buildImagePlaceholder(colorScheme),
                     )
                   else
-                    Container(
-                      color: colorScheme.primaryContainer.withValues(alpha: 0.45),
-                      child: Icon(
-                        Icons.restaurant_menu_rounded,
-                        size: 40,
-                        color: colorScheme.primary.withValues(alpha: 0.7),
-                      ),
-                    ),
+                    _buildImagePlaceholder(colorScheme),
                   if (recipe.isFavorite)
                     Positioned(
                       top: 8,
@@ -256,6 +242,17 @@ class _RecipeCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildImagePlaceholder(ColorScheme colorScheme) {
+    return Container(
+      color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+      child: Icon(
+        Icons.restaurant_menu_rounded,
+        size: 40,
+        color: colorScheme.primary.withValues(alpha: 0.7),
       ),
     );
   }

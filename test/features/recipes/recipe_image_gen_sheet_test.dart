@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -12,6 +13,7 @@ import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/ai_usage_tracker.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_storage.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
@@ -46,9 +48,10 @@ class _FakeImagePicker extends ImagePicker {
 }
 
 class _FakeAiService implements RecipeAiService {
-  _FakeAiService({this.shouldFail = false});
+  _FakeAiService({this.shouldFail = false, this.completer});
 
   final bool shouldFail;
+  final Completer<GeneratedRecipeImage>? completer;
   int generateCount = 0;
   int lastReferencePhotoCount = 0;
   RecipeImageStyle? lastStyle;
@@ -76,6 +79,9 @@ class _FakeAiService implements RecipeAiService {
     lastReferencePhotoCount = referencePhotos.length;
     lastStyle = style;
     lastCustomPrompt = customPrompt;
+    if (completer != null) {
+      return completer!.future;
+    }
     if (shouldFail) {
       throw const RecipeAiFailure('画像生成エラーです。');
     }
@@ -87,10 +93,27 @@ class _FakeAiService implements RecipeAiService {
   }
 }
 
+class _RecordingCompressor implements RecipeImageCompressor {
+  final List<int?> maxDimensions = [];
+  int callCount = 0;
+
+  @override
+  Future<CompressedImageData> compressForUpload({
+    required Uint8List bytes,
+    required String mimeType,
+    int? maxDimension,
+  }) async {
+    callCount++;
+    maxDimensions.add(maxDimension);
+    return CompressedImageData(bytes: bytes, mimeType: mimeType);
+  }
+}
+
 class _FakeImageStorage implements RecipeImageStorage {
-  _FakeImageStorage({this.shouldFailUpload = false});
+  _FakeImageStorage({this.shouldFailUpload = false, this.completer});
 
   final bool shouldFailUpload;
+  final Completer<UploadedRecipeImage>? completer;
 
   @override
   Future<UploadedRecipeImage> uploadRecipeImage({
@@ -99,6 +122,9 @@ class _FakeImageStorage implements RecipeImageStorage {
     required Uint8List bytes,
     required String mimeType,
   }) async {
+    if (completer != null) {
+      return completer!.future;
+    }
     if (shouldFailUpload) {
       throw const RecipeFailure('画像のアップロードに失敗しました。');
     }
@@ -364,5 +390,104 @@ void main() {
 
     expect(find.text('画像のアップロードに失敗しました。'), findsOneWidget);
     expect(find.text('サムネに設定'), findsOneWidget);
+  });
+
+  testWidgets('参考写真選択時と生成結果保持時に compressor が呼ばれ、生成中・保存中はボタンが無効化される', (tester) async {
+    final genCompleter = Completer<GeneratedRecipeImage>();
+    final uploadCompleter = Completer<UploadedRecipeImage>();
+    final compressor = _RecordingCompressor();
+    final ai = _FakeAiService(completer: genCompleter);
+    final storage = _FakeImageStorage(completer: uploadCompleter);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateChangesProvider.overrideWith(
+            (ref) => Stream.value(_FakeUser()),
+          ),
+          recipeAiServiceProvider.overrideWithValue(ai),
+          recipeImageStorageProvider.overrideWithValue(storage),
+          recipeImageCompressorProvider.overrideWithValue(compressor),
+          recipeRepositoryProvider.overrideWithValue(_FakeRecipeRepository()),
+          aiUsageTrackerProvider.overrideWithValue(_NoopAiUsageTracker()),
+          imagePickerProvider.overrideWithValue(_FakeImagePicker()),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) {
+                ref.watch(authStateChangesProvider);
+                return FilledButton(
+                  onPressed: () => showRecipeImageGenSheet(
+                    context,
+                    recipe: const Recipe(id: 'r1', title: 'カレー'),
+                  ),
+                  child: const Text('開く'),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('開く'));
+    await tester.pumpAndSettle();
+
+    // 参考写真選択で compressor が呼ばれる
+    await tester.ensureVisible(find.text('参考写真を選択'));
+    await tester.tap(find.text('参考写真を選択'));
+    await tester.pumpAndSettle();
+    expect(compressor.callCount, 1);
+
+    // 生成中はボタンが無効化される
+    await tester.ensureVisible(find.text('画像を生成'));
+    await tester.tap(find.text('画像を生成'));
+    await tester.pump();
+    final generateButton = tester.widget<FilledButton>(
+      find.ancestor(
+        of: find.text('画像を生成'),
+        matching: find.byType(FilledButton),
+      ),
+    );
+    expect(generateButton.onPressed, isNull);
+
+    // 生成完了で compressor が再実行される（プレビュー圧縮）
+    genCompleter.complete(
+      GeneratedRecipeImage(
+        bytes: _tinyPngBytes,
+        mimeType: 'image/png',
+        prompt: 'prompt',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(compressor.callCount, 2);
+
+    // 保存中は「再生成」「サムネに設定」ともに無効化される
+    await tester.ensureVisible(find.text('サムネに設定'));
+    await tester.tap(find.text('サムネに設定'));
+    await tester.pump();
+    final regenerateButton = tester.widget<OutlinedButton>(
+      find.ancestor(
+        of: find.text('再生成'),
+        matching: find.byType(OutlinedButton),
+      ),
+    );
+    final saveButton = tester.widget<FilledButton>(
+      find.ancestor(
+        of: find.text('サムネに設定'),
+        matching: find.byType(FilledButton),
+      ),
+    );
+    expect(regenerateButton.onPressed, isNull);
+    expect(saveButton.onPressed, isNull);
+
+    uploadCompleter.complete(
+      const UploadedRecipeImage(
+        downloadUrl: 'https://example.com/r1.jpg',
+        storagePath: 'users/u1/recipes/r1.jpg',
+      ),
+    );
+    await tester.pumpAndSettle();
   });
 }

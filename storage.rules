@@ -3,7 +3,7 @@ rules_version = '2';
 // Recipe Pocket の Cloud Storage セキュリティルール（仕様書 5.3 準拠）
 service firebase.storage {
   match /b/{bucket}/o {
-    match /users/{uid}/{allPaths=**} {
+    match /users/{uid}/recipes/{fileName} {
       allow read: if request.auth != null && request.auth.uid == uid;
       allow create, update: if request.auth != null
         && request.auth.uid == uid

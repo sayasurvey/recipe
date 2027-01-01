@@ -15,6 +15,7 @@ import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/ai_usage_tracker.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_storage.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/book_recipe_import_controller.dart';
@@ -864,7 +865,7 @@ void main() {
     expect(processed, hasLength(5));
   });
 
-  testWidgets('isBusy 中は抽出・一括生成・保存の二重操作を防止する', (tester) async {
+  test('isBusy 中は抽出・一括生成・保存の二重操作を防止する', () async {
     final extractCompleter = Completer<List<ExtractedBookRecipe>>();
     final slowAi = _DelayedExtractAiService(extractCompleter);
 
@@ -877,6 +878,9 @@ void main() {
       ],
     );
     addTearDown(container.dispose);
+    final sub = container.listen(authStateChangesProvider, (_, _) {});
+    addTearDown(sub.close);
+    await container.read(authStateChangesProvider.future);
 
     final controller = container.read(bookRecipeImportControllerProvider.notifier);
     await controller.pickGalleryPhotos();
@@ -894,6 +898,89 @@ void main() {
     expect(slowAi.extractCallCount, 1);
     expect(container.read(bookRecipeImportControllerProvider).isBusy, isFalse);
   });
+
+  test('OCR取り込み時は1600px、サムネ保持時はデフォルト(1024px)で圧縮し、サムネ添付中は isBusy になる', () async {
+    final compressor = _RecordingCompressor();
+    final saveCompleter = Completer<UploadedRecipeImage>();
+    final updater = _DelayedThumbnailUpdater(saveCompleter);
+
+    final container = ProviderContainer(
+      overrides: [
+        authStateChangesProvider.overrideWith((ref) => Stream.value(_FakeUser())),
+        imagePickerProvider.overrideWithValue(_FakeImagePicker()),
+        recipeImageCompressorProvider.overrideWithValue(compressor),
+        recipeAiServiceProvider.overrideWithValue(
+          _FakeRecipeAiService(singleRecipe: true),
+        ),
+        aiUsageTrackerProvider.overrideWithValue(_RecordingAiUsageTracker()),
+        recipeImageUpdaterProvider.overrideWithValue(updater),
+      ],
+    );
+    addTearDown(container.dispose);
+    // 非同期の StreamProvider を先に購読開始して初回値を確定させる
+    final sub = container.listen(authStateChangesProvider, (_, _) {});
+    addTearDown(sub.close);
+    await container.read(authStateChangesProvider.future);
+
+    final controller = container.read(bookRecipeImportControllerProvider.notifier);
+
+    // 1. OCR 写真取り込み（ギャラリー & カメラ）→ 1600px
+    await controller.pickGalleryPhotos();
+    await controller.capturePhoto();
+    expect(
+      compressor.maxDimensions,
+      [AiConfig.ocrImageMaxDimension, AiConfig.ocrImageMaxDimension],
+    );
+
+    // 2. 抽出 & サムネ生成保持 → null（デフォルト 1024px）
+    await controller.extractRecipes(bookTitleHint: '', bookPageHint: '');
+    await controller.generateThumbnailForCandidate(0, customPrompt: '');
+    expect(compressor.maxDimensions.last, isNull);
+
+    // 3. フォーム保存後のサムネ添付中は isBusy が true になる
+    final attachFuture = controller.attachThumbnailToSavedRecipe(0, 'saved_1');
+    expect(container.read(bookRecipeImportControllerProvider).isBusy, isTrue);
+
+    saveCompleter.complete(
+      const UploadedRecipeImage(
+        downloadUrl: 'https://example.com/saved_1.png',
+        storagePath: 'users/u1/recipes/saved_1.png',
+      ),
+    );
+    final err = await attachFuture;
+    expect(err, isNull);
+    expect(container.read(bookRecipeImportControllerProvider).isBusy, isFalse);
+  });
+}
+
+class _RecordingCompressor implements RecipeImageCompressor {
+  final List<int?> maxDimensions = [];
+
+  @override
+  Future<CompressedImageData> compressForUpload({
+    required Uint8List bytes,
+    required String mimeType,
+    int? maxDimension,
+  }) async {
+    maxDimensions.add(maxDimension);
+    return CompressedImageData(bytes: bytes, mimeType: mimeType);
+  }
+}
+
+class _DelayedThumbnailUpdater extends Fake implements RecipeImageUpdater {
+  _DelayedThumbnailUpdater(this.completer);
+
+  final Completer<UploadedRecipeImage> completer;
+
+  @override
+  Future<UploadedRecipeImage> saveGeneratedThumbnail({
+    required Recipe recipe,
+    required Uint8List bytes,
+    required String mimeType,
+    required String prompt,
+  }) {
+    return completer.future;
+  }
 }
 
 class _DelayedExtractAiService implements RecipeAiService {

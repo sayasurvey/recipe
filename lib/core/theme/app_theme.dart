@@ -15,7 +15,10 @@ class AppTheme {
     'Noto Sans JP',
   ];
 
-  static ThemeData get lightTheme {
+  /// ビルドごとの再生成を避けるため、生成済みインスタンスを保持する。
+  static final ThemeData lightTheme = _buildLightTheme();
+
+  static ThemeData _buildLightTheme() {
     final colorScheme = ColorScheme.fromSeed(
       seedColor: seedColor,
       brightness: Brightness.light,

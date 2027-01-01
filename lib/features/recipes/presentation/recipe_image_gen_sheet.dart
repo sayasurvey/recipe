@@ -2,9 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
+import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
+import 'package:recipe_pocket/features/recipes/presentation/widgets/recipe_image_style_selector.dart';
 
 /// レシピのサムネイル画像を AI 生成して保存するためのボトムシートを表示する。
 Future<bool?> showRecipeImageGenSheet(
@@ -57,16 +60,12 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
       if (file == null || !mounted) {
         return;
       }
-      final bytes = await file.readAsBytes();
+      final photo = await readPickedPhoto(file);
       if (!mounted) {
         return;
       }
       setState(() {
-        _referencePhoto = RecipePhotoInput(
-          bytes: bytes,
-          mimeType: _inferMimeType(file.name),
-          fileName: file.name,
-        );
+        _referencePhoto = photo;
         _errorMessage = null;
       });
     } catch (_) {
@@ -88,6 +87,8 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
       _errorMessage = null;
     });
 
+    final uid = ref.read(authStateChangesProvider).value?.uid;
+
     try {
       final generated = await ref
           .read(recipeAiServiceProvider)
@@ -97,6 +98,9 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
             style: _selectedStyle,
             customPrompt: _customPromptController.text,
           );
+      if (uid != null) {
+        await ref.read(aiUsageTrackerProvider).recordImageGenUsage(uid);
+      }
       if (!mounted) {
         return;
       }
@@ -157,6 +161,10 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final usage = ref.watch(currentAppUserProvider).value?.monthlyAiUsage;
+    final isOverSoftLimit =
+        usage != null &&
+        usage.imageGenCount >= AiConfig.monthlyImageGenSoftLimit;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + bottomInset),
@@ -204,6 +212,8 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
                     ? Image.memory(
                         _preview!.bytes,
                         fit: BoxFit.cover,
+                        cacheWidth: 1024,
+                        gaplessPlayback: true,
                       )
                     : Center(
                         child: Column(
@@ -234,29 +244,12 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
               ),
             ),
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final style in RecipeImageStyle.values)
-                  ChoiceChip(
-                    label: Text(style.label),
-                    selected: _selectedStyle == style,
-                    onSelected: _isGenerating || _isSaving
-                        ? null
-                        : (_) => setState(() => _selectedStyle = style),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _customPromptController,
+            RecipeImageStyleSelector(
+              selectedStyle: _selectedStyle,
+              onStyleChanged: (style) => setState(() => _selectedStyle = style),
+              customPromptController: _customPromptController,
               enabled: !_isGenerating && !_isSaving,
-              decoration: const InputDecoration(
-                labelText: '追加の指示（任意）',
-                hintText: '例: 白いお皿に盛り付け、粉糖をふる',
-                border: OutlineInputBorder(),
-              ),
+              customPromptHint: '例: 白いお皿に盛り付け、粉糖をふる',
             ),
             const SizedBox(height: 12),
             Row(
@@ -293,6 +286,8 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
                       width: 44,
                       height: 44,
                       fit: BoxFit.cover,
+                      cacheWidth: 132,
+                      gaplessPlayback: true,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -305,6 +300,22 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
                     icon: const Icon(Icons.close_rounded),
                   ),
                 ],
+              ),
+            ],
+            if (isOverSoftLimit) ...[
+              const SizedBox(height: 12),
+              Card(
+                color: colorScheme.tertiaryContainer,
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Text(
+                    '今月の画像生成回数が目安上限(${AiConfig.monthlyImageGenSoftLimit}枚)を超えています。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onTertiaryContainer,
+                    ),
+                  ),
+                ),
               ),
             ],
             if (_errorMessage != null) ...[
@@ -358,16 +369,5 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
         ),
       ),
     );
-  }
-
-  String _inferMimeType(String fileName) {
-    final lower = fileName.toLowerCase();
-    if (lower.endsWith('.png')) {
-      return 'image/png';
-    }
-    if (lower.endsWith('.webp')) {
-      return 'image/webp';
-    }
-    return 'image/jpeg';
   }
 }

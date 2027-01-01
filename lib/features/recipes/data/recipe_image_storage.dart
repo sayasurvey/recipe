@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:recipe_pocket/core/constants/ai_config.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 
 /// アップロード済みレシピ画像の保存結果。
@@ -23,15 +25,28 @@ abstract interface class RecipeImageStorage {
     required String mimeType,
   });
 
-  Future<void> deleteByPath(String storagePath);
+  /// `users/{ownerUid}/` プレフィックスとパストラバーサルを検証して削除する。
+  Future<void> deleteByPath(
+    String storagePath, {
+    required String ownerUid,
+  });
 }
 
 /// Cloud Storage for Firebase 実装（`users/{uid}/recipes/...` へ保存）。
 class FirebaseRecipeImageStorage implements RecipeImageStorage {
-  FirebaseRecipeImageStorage({FirebaseStorage? storage})
-    : _storage = storage ?? FirebaseStorage.instance;
+  FirebaseRecipeImageStorage({
+    FirebaseStorage? storage,
+    RecipeImageCompressor? compressor,
+    int Function()? nowMillis,
+  }) : _storage = storage ?? FirebaseStorage.instance,
+       _compressor = compressor ?? const FlutterImageCompressor(),
+       _nowMillis = nowMillis ?? _defaultNowMillis;
 
   final FirebaseStorage _storage;
+  final RecipeImageCompressor _compressor;
+  final int Function() _nowMillis;
+
+  static int _defaultNowMillis() => DateTime.now().millisecondsSinceEpoch;
 
   @override
   Future<UploadedRecipeImage> uploadRecipeImage({
@@ -40,23 +55,37 @@ class FirebaseRecipeImageStorage implements RecipeImageStorage {
     required Uint8List bytes,
     required String mimeType,
   }) async {
-    if (uid.isEmpty || uid.contains('/') || recipeId.isEmpty) {
+    if (!RecipeRepository.isValidDocumentId(uid) ||
+        !RecipeRepository.isValidDocumentId(recipeId)) {
       throw const RecipeFailure('画像の保存先が不正です。');
     }
+    if (bytes.isEmpty) {
+      throw const RecipeFailure('アップロードする画像データが空です。');
+    }
 
-    final safeMime = mimeType.startsWith('image/') ? mimeType : 'image/png';
-    final extension = switch (safeMime) {
-      'image/jpeg' || 'image/jpg' => 'jpg',
-      'image/webp' => 'webp',
-      _ => 'png',
-    };
-    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final normalizedInputMime = normalizeImageMimeType(mimeType);
+    if (normalizedInputMime == null) {
+      throw const RecipeFailure('対応していない画像形式です。');
+    }
+
+    final compressed = await _compressor.compressForUpload(
+      bytes: bytes,
+      mimeType: normalizedInputMime,
+    );
+
+    if (compressed.bytes.length >= AiConfig.maxUploadImageBytes) {
+      throw const RecipeFailure('画像サイズが大きすぎます（5MB未満にしてください）。');
+    }
+
+    final safeMime = normalizeImageMimeType(compressed.mimeType) ?? 'image/jpeg';
+    final extension = extensionForImageMimeType(safeMime);
+    final timestamp = _nowMillis();
     final storagePath = 'users/$uid/recipes/${recipeId}_$timestamp.$extension';
 
     try {
       final ref = _storage.ref(storagePath);
       await ref.putData(
-        bytes,
+        compressed.bytes,
         SettableMetadata(contentType: safeMime),
       );
       final downloadUrl = await ref.getDownloadURL();
@@ -66,7 +95,7 @@ class FirebaseRecipeImageStorage implements RecipeImageStorage {
       );
     } on FirebaseException catch (e) {
       throw RecipeFailure(
-        _mapStorageError(e),
+        mapStorageError(e),
         code: e.code,
       );
     } catch (_) {
@@ -75,12 +104,19 @@ class FirebaseRecipeImageStorage implements RecipeImageStorage {
   }
 
   @override
-  Future<void> deleteByPath(String storagePath) async {
-    if (storagePath.isEmpty) {
+  Future<void> deleteByPath(
+    String storagePath, {
+    required String ownerUid,
+  }) async {
+    final trimmedPath = storagePath.trim();
+    if (trimmedPath.isEmpty ||
+        !RecipeRepository.isValidDocumentId(ownerUid) ||
+        trimmedPath.contains('..') ||
+        !trimmedPath.startsWith('users/$ownerUid/')) {
       return;
     }
     try {
-      await _storage.ref(storagePath).delete();
+      await _storage.ref(trimmedPath).delete();
     } on FirebaseException catch (e) {
       if (e.code == 'object-not-found') {
         return;
@@ -89,7 +125,8 @@ class FirebaseRecipeImageStorage implements RecipeImageStorage {
     }
   }
 
-  String _mapStorageError(FirebaseException e) {
+  /// Firebase Storage のエラーコードをユーザー向け文言へ変換する。
+  static String mapStorageError(FirebaseException e) {
     return switch (e.code) {
       'unauthorized' || 'permission-denied' =>
         '画像の保存権限がありません。再度ログインしてください。',

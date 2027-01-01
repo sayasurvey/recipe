@@ -1,8 +1,11 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
+import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_image_gen_sheet.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/widgets/recipe_rating_stars.dart';
@@ -57,6 +60,19 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
           .read(recipeControllerProvider.notifier)
           .deleteRecipe(recipe.id);
       if (!mounted || !success) {
+        return;
+      }
+
+      final imagePath = recipe.imageStoragePath;
+      if (imagePath != null && imagePath.isNotEmpty) {
+        final uid = ref.read(authStateChangesProvider).value?.uid;
+        if (uid != null && uid.isNotEmpty) {
+          await ref
+              .read(recipeImageStorageProvider)
+              .deleteByPath(imagePath, ownerUid: uid);
+        }
+      }
+      if (!mounted) {
         return;
       }
 
@@ -457,10 +473,11 @@ class _RecipeDetailBody extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             if (hasImage)
-              Image.network(
-                recipe.imageUrl!,
+              CachedNetworkImage(
+                imageUrl: recipe.imageUrl!,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Container(
+                memCacheWidth: 1024,
+                errorWidget: (_, _, _) => Container(
                   color: colorScheme.primaryContainer.withValues(alpha: 0.55),
                   child: Center(
                     child: Icon(

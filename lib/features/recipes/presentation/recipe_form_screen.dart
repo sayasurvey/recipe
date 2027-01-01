@@ -180,7 +180,11 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
       _allowPopWithoutConfirm = true;
       _draft.clearDirty();
       _showMessage('レシピを登録しました。');
-      context.pushReplacement(AppRoutes.recipeDetailPath(createdId));
+      if (widget.prefillRecipe != null) {
+        context.pop(createdId);
+      } else {
+        context.pushReplacement(AppRoutes.recipeDetailPath(createdId));
+      }
     }
   }
 

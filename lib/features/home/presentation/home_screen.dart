@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -148,10 +149,11 @@ class _RecipeCard extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   if (recipe.imageUrl != null && recipe.imageUrl!.isNotEmpty)
-                    Image.network(
-                      recipe.imageUrl!,
+                    CachedNetworkImage(
+                      imageUrl: recipe.imageUrl!,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(
+                      memCacheWidth: 400,
+                      errorWidget: (_, _, _) => Container(
                         color: colorScheme.primaryContainer.withValues(
                           alpha: 0.45,
                         ),

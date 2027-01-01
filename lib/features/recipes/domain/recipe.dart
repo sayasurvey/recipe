@@ -215,6 +215,7 @@ class Recipe {
   static const int maxUrlLength = 2048;
   static const int maxBookTitleLength = 200;
   static const int maxBookPageLength = 50;
+  static const int maxImagePromptLength = 2000;
   static const int maxFolderIds = 50;
   static const double maxServings = 1000;
   static const int maxCookingTimeMinutes = 10080;

@@ -21,6 +21,42 @@ class AiConfig {
 
   /// `image_picker` での JPEG 圧縮品質（仕様書 6.3 準拠）。
   static const int pickerImageQuality = 85;
+
+  /// Cloud Storage へ保存する際の画像リサイズ上限（長辺ピクセル目安・仕様書 3.5 準拠）。
+  static const int uploadImageMaxDimension = 1024;
+
+  /// Cloud Storage へ保存する際の JPEG 圧縮品質（仕様書 3.5 準拠）。
+  static const int uploadImageQuality = 85;
+
+  /// Cloud Storage セキュリティルールと一致させた最大アップロードバイト数（5MB）。
+  static const int maxUploadImageBytes = 5 * 1024 * 1024;
+
+  /// 画像生成リクエストへ添付する参照写真の最大枚数。
+  static const int maxReferencePhotosForImageGen = 2;
+
+  /// サムネイル一括生成時の同時並列数上限。
+  static const int maxParallelImageGen = 2;
+
+  /// ユーザー入力プロンプト（追加指示）の最大文字数。
+  static const int maxCustomPromptLength = 300;
+
+  /// AI 抽出された説明文（画像生成プロンプト用）の最大文字数。
+  static const int maxDescriptionLength = 500;
+
+  /// AI 抽出された見た目ヒント（画像生成プロンプト用）の最大文字数。
+  static const int maxVisualHintLength = 500;
+
+  /// AI 処理のタイムアウト（レシピ抽出）。
+  static const Duration extractTimeout = Duration(seconds: 60);
+
+  /// AI 処理のタイムアウト（画像生成）。
+  static const Duration imageGenTimeout = Duration(seconds: 60);
+
+  /// 月次画像生成のソフトリミット（仕様書 6.1 想定 45枚/月 に基づく安全目安）。
+  static const int monthlyImageGenSoftLimit = 60;
+
+  /// 月次レシピ抽出のソフトリミット。
+  static const int monthlyExtractSoftLimit = 60;
 }
 
 /// Gemini 画像生成で選択できるスタイルプリセット（仕様書 3.5）。

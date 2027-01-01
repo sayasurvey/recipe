@@ -2,8 +2,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
+import 'package:recipe_pocket/features/recipes/data/ai_usage_tracker.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_storage.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
@@ -13,9 +15,21 @@ final recipeAiServiceProvider = Provider<RecipeAiService>((ref) {
   return FirebaseRecipeAiService();
 });
 
+/// [RecipeImageCompressor] の Provider（テスト時にオーバーライド可能）。
+final recipeImageCompressorProvider = Provider<RecipeImageCompressor>((ref) {
+  return const FlutterImageCompressor();
+});
+
 /// [RecipeImageStorage] の Provider（テスト時にオーバーライド可能）。
 final recipeImageStorageProvider = Provider<RecipeImageStorage>((ref) {
-  return FirebaseRecipeImageStorage();
+  return FirebaseRecipeImageStorage(
+    compressor: ref.watch(recipeImageCompressorProvider),
+  );
+});
+
+/// [AiUsageTracker] の Provider（テスト時にオーバーライド可能）。
+final aiUsageTrackerProvider = Provider<AiUsageTracker>((ref) {
+  return FirestoreAiUsageTracker();
 });
 
 /// [ImagePicker] の Provider（テスト時にオーバーライド可能）。
@@ -47,6 +61,8 @@ class RecipeImageUpdater {
   final Ref _ref;
 
   /// 既存レシピのサムネイル画像をアップロードして Firestore を更新する。
+  ///
+  /// Firestore 更新に失敗した場合は、孤立ファイル防止のため直前にアップロードした画像を削除する。
   Future<UploadedRecipeImage> saveGeneratedThumbnail({
     required Recipe recipe,
     required Uint8List bytes,
@@ -69,18 +85,23 @@ class RecipeImageUpdater {
       mimeType: mimeType,
     );
 
-    await _ref.read(recipeRepositoryProvider).updateRecipeImage(
-      uid,
-      recipeId: recipe.id,
-      imageUrl: uploaded.downloadUrl,
-      imageStoragePath: uploaded.storagePath,
-      imageSource: RecipeImageSource.aiGenerated,
-      imagePrompt: prompt,
-    );
+    try {
+      await _ref.read(recipeRepositoryProvider).updateRecipeImage(
+        uid,
+        recipeId: recipe.id,
+        imageUrl: uploaded.downloadUrl,
+        imageStoragePath: uploaded.storagePath,
+        imageSource: RecipeImageSource.aiGenerated,
+        imagePrompt: prompt,
+      );
+    } catch (_) {
+      await storage.deleteByPath(uploaded.storagePath, ownerUid: uid);
+      rethrow;
+    }
 
     final oldPath = recipe.imageStoragePath;
     if (oldPath != null && oldPath.isNotEmpty && oldPath != uploaded.storagePath) {
-      await storage.deleteByPath(oldPath);
+      await storage.deleteByPath(oldPath, ownerUid: uid);
     }
 
     return uploaded;
@@ -106,15 +127,15 @@ class RecipeImageUpdater {
     final recipeId = await repository.createRecipe(uid, recipe);
 
     if (thumbnail != null) {
+      final storage = _ref.read(recipeImageStorageProvider);
+      UploadedRecipeImage? uploaded;
       try {
-        final uploaded = await _ref
-            .read(recipeImageStorageProvider)
-            .uploadRecipeImage(
-              uid: uid,
-              recipeId: recipeId,
-              bytes: thumbnail.bytes,
-              mimeType: thumbnail.mimeType,
-            );
+        uploaded = await storage.uploadRecipeImage(
+          uid: uid,
+          recipeId: recipeId,
+          bytes: thumbnail.bytes,
+          mimeType: thumbnail.mimeType,
+        );
         await repository.updateRecipeImage(
           uid,
           recipeId: recipeId,
@@ -124,6 +145,9 @@ class RecipeImageUpdater {
           imagePrompt: thumbnail.prompt,
         );
       } catch (e, st) {
+        if (uploaded != null) {
+          await storage.deleteByPath(uploaded.storagePath, ownerUid: uid);
+        }
         if (kDebugMode) {
           debugPrint('thumbnail upload failed (recipeId=$recipeId): $e\n$st');
         }

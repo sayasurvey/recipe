@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:firebase_ai/firebase_ai.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
@@ -111,6 +114,62 @@ void main() {
         () => FirebaseRecipeAiService.parseExtractedBookRecipes('not json'),
         throwsA(isA<RecipeAiFailure>()),
       );
+      expect(
+        () => FirebaseRecipeAiService.parseExtractedBookRecipes('[{"title":"a"}]'),
+        throwsA(isA<RecipeAiFailure>()),
+      );
+      expect(
+        () => FirebaseRecipeAiService.parseExtractedBookRecipes('{"recipes": [{"title": ""}]}'),
+        throwsA(isA<RecipeAiFailure>()),
+      );
+    });
+
+    test('境界値を超えた件数・文字数は切り詰められ、異常な数値は安全にフォールバックされる', () {
+      final manyIngredients = List.generate(
+        Recipe.maxIngredients + 10,
+        (i) => {'name': '材料$i' * 80, 'amount': '100g' * 40},
+      );
+      final manySteps = List.generate(
+        Recipe.maxSteps + 5,
+        (i) => {'instruction': '手順$i' * 800, 'note': 'メモ' * 600},
+      );
+
+      final rawJson = '''
+      {
+        "recipes": [
+          {
+            "title": "${'あ' * (Recipe.maxTitleLength + 20)}",
+            "servings": -5,
+            "cookingTimeMinutes": 999999,
+            "ingredients": ${manyIngredients.map((e) => '{"name":"${e['name']}","amount":"${e['amount']}"}').toList()},
+            "steps": ${manySteps.map((e) => '{"instruction":"${e['instruction']}","note":"${e['note']}"}').toList()}
+          }
+        ]
+      }
+      ''';
+
+      final result = FirebaseRecipeAiService.parseExtractedBookRecipes(rawJson);
+      final recipe = result.single.recipe;
+
+      expect(recipe.title.length, Recipe.maxTitleLength);
+      expect(recipe.servings, 2);
+      expect(recipe.cookingTimeMinutes, isNull);
+      expect(recipe.ingredients.length, Recipe.maxIngredients);
+      expect(recipe.ingredients.first.name.length, Recipe.maxIngredientNameLength);
+      expect(recipe.ingredients.first.amount.length, Recipe.maxIngredientAmountLength);
+      expect(recipe.steps.length, Recipe.maxSteps);
+      expect(recipe.steps.first.instruction.length, Recipe.maxStepInstructionLength);
+      expect(recipe.steps.first.note!.length, Recipe.maxStepNoteLength);
+    });
+  });
+
+  group('FirebaseRecipeAiService.extractRecipesFromBookPhotos', () {
+    test('写真が0枚の場合は RecipeAiFailure を投げる', () {
+      final service = FirebaseRecipeAiService();
+      expect(
+        () => service.extractRecipesFromBookPhotos(const []),
+        throwsA(isA<RecipeAiFailure>()),
+      );
     });
   });
 
@@ -141,6 +200,121 @@ void main() {
       expect(prompt, contains('Do NOT include any book page'));
       expect(prompt, contains(RecipeImageStyle.cafe.promptInstruction));
       expect(prompt, contains('白いお皿にのせる'));
+    });
+
+    test('customPrompt・description・visualHint が上限文字数を超える場合は切り詰められデリミタで囲まれる', () {
+      const recipe = Recipe(id: 'r1', title: 'カレー');
+      final longPrompt = 'a' * (AiConfig.maxCustomPromptLength + 50);
+      final longDesc = 'b' * (AiConfig.maxDescriptionLength + 50);
+      final longHint = 'c' * (AiConfig.maxVisualHintLength + 50);
+
+      final prompt = FirebaseRecipeAiService.buildThumbnailPrompt(
+        recipe: recipe,
+        description: longDesc,
+        visualHint: longHint,
+        customPrompt: longPrompt,
+      );
+
+      expect(
+        prompt,
+        contains(
+          '<user_data field="customPrompt">${'a' * AiConfig.maxCustomPromptLength}</user_data>',
+        ),
+      );
+      expect(
+        prompt,
+        contains(
+          '<user_data field="description">${'b' * AiConfig.maxDescriptionLength}</user_data>',
+        ),
+      );
+      expect(
+        prompt,
+        contains(
+          '<user_data field="visualHint">${'c' * AiConfig.maxVisualHintLength}</user_data>',
+        ),
+      );
+      expect(prompt, isNot(contains('a' * (AiConfig.maxCustomPromptLength + 1))));
+      expect(prompt, isNot(contains('b' * (AiConfig.maxDescriptionLength + 1))));
+      expect(prompt, isNot(contains('c' * (AiConfig.maxVisualHintLength + 1))));
+    });
+  });
+
+  group('FirebaseRecipeAiService.mapFirebaseAiError', () {
+    test('主要エラーメッセージを適切な日本語へ変換する', () {
+      expect(
+        FirebaseRecipeAiService.mapFirebaseAiError(
+          FirebaseAIException('RESOURCE_EXHAUSTED: quota exceeded'),
+          fallback: 'fallback',
+        ),
+        contains('利用上限'),
+      );
+      expect(
+        FirebaseRecipeAiService.mapFirebaseAiError(
+          FirebaseAIException('App Check permission denied'),
+          fallback: 'fallback',
+        ),
+        contains('アクセス権限'),
+      );
+      expect(
+        FirebaseRecipeAiService.mapFirebaseAiError(
+          FirebaseAIException('Model not found'),
+          fallback: 'fallback',
+        ),
+        contains('AIモデルが利用できません'),
+      );
+      expect(
+        FirebaseRecipeAiService.mapFirebaseAiError(
+          FirebaseAIException('unexpected network error'),
+          fallback: 'fallback',
+        ),
+        contains('fallback'),
+      );
+    });
+  });
+
+  group('FirebaseRecipeAiService.extractGeneratedImage', () {
+    test('InlineDataPart が含まれるレスポンスから画像を取り出す', () {
+      final bytes = Uint8List.fromList([1, 2, 3, 4]);
+      final response = GenerateContentResponse([
+        Candidate(
+          Content('model', [
+            const TextPart('generated'),
+            InlineDataPart('image/webp', bytes),
+          ]),
+          null,
+          null,
+          null,
+          null,
+        ),
+      ], null);
+
+      final image = FirebaseRecipeAiService.extractGeneratedImage(
+        response,
+        prompt: 'p1',
+      );
+      expect(image.bytes, bytes);
+      expect(image.mimeType, 'image/webp');
+      expect(image.prompt, 'p1');
+    });
+
+    test('画像パートが存在しない場合は RecipeAiFailure を投げる', () {
+      final response = GenerateContentResponse([
+        Candidate(
+          Content('model', const [TextPart('no image')]),
+          null,
+          null,
+          null,
+          null,
+        ),
+      ], null);
+
+      expect(
+        () => FirebaseRecipeAiService.extractGeneratedImage(
+          response,
+          prompt: 'p1',
+        ),
+        throwsA(isA<RecipeAiFailure>()),
+      );
     });
   });
 }

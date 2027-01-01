@@ -39,7 +39,7 @@ class RecipeRepository {
     String uid, {
     int? limit = defaultRecipesLimit,
   }) {
-    if (!_isValidDocumentId(uid)) {
+    if (!isValidDocumentId(uid)) {
       return Stream.error(const RecipeFailure('ユーザーIDが不正です。'));
     }
     Query<Map<String, dynamic>> query = _recipesCollection(
@@ -57,10 +57,10 @@ class RecipeRepository {
 
   /// 指定されたレシピ1件をリアルタイム購読する。
   Stream<Recipe?> watchRecipe(String uid, String recipeId) {
-    if (!_isValidDocumentId(uid)) {
+    if (!isValidDocumentId(uid)) {
       return Stream.error(const RecipeFailure('ユーザーIDが不正です。'));
     }
-    if (!_isValidDocumentId(recipeId)) {
+    if (!isValidDocumentId(recipeId)) {
       return Stream.error(const RecipeFailure('対象のレシピIDが不正です。'));
     }
     return _recipesCollection(uid).doc(recipeId).snapshots().map((doc) {
@@ -73,7 +73,7 @@ class RecipeRepository {
 
   /// 新規レシピを登録し、採番されたドキュメントIDを返す。
   Future<String> createRecipe(String uid, Recipe recipe) async {
-    if (!_isValidDocumentId(uid)) {
+    if (!isValidDocumentId(uid)) {
       throw const RecipeFailure('ユーザーIDが不正です。');
     }
     _validateForSave(recipe);
@@ -98,10 +98,10 @@ class RecipeRepository {
   /// `createdAt` やフォーム非編集項目（`cookedCount` / `lastCookedAt` /
   /// `folderIds` / `imageUrl` 等）を上書きしないよう部分更新を行う。
   Future<void> updateRecipe(String uid, Recipe recipe) async {
-    if (!_isValidDocumentId(uid)) {
+    if (!isValidDocumentId(uid)) {
       throw const RecipeFailure('ユーザーIDが不正です。');
     }
-    if (!_isValidDocumentId(recipe.id)) {
+    if (!isValidDocumentId(recipe.id)) {
       throw const RecipeFailure('更新対象のレシピが見つかりません。');
     }
     _validateForSave(recipe);
@@ -128,17 +128,17 @@ class RecipeRepository {
     required RecipeImageSource imageSource,
     String? imagePrompt,
   }) async {
-    if (!_isValidDocumentId(uid)) {
+    if (!isValidDocumentId(uid)) {
       throw const RecipeFailure('ユーザーIDが不正です。');
     }
-    if (!_isValidDocumentId(recipeId)) {
+    if (!isValidDocumentId(recipeId)) {
       throw const RecipeFailure('更新対象のレシピが見つかりません。');
     }
     final trimmedPrompt = imagePrompt?.trim();
     final safePrompt = (trimmedPrompt == null || trimmedPrompt.isEmpty)
         ? null
-        : (trimmedPrompt.length > 2000
-              ? trimmedPrompt.substring(0, 2000)
+        : (trimmedPrompt.length > Recipe.maxImagePromptLength
+              ? trimmedPrompt.substring(0, Recipe.maxImagePromptLength)
               : trimmedPrompt);
 
     try {
@@ -158,10 +158,10 @@ class RecipeRepository {
 
   /// レシピを削除する。
   Future<void> deleteRecipe(String uid, String recipeId) async {
-    if (!_isValidDocumentId(uid)) {
+    if (!isValidDocumentId(uid)) {
       throw const RecipeFailure('ユーザーIDが不正です。');
     }
-    if (!_isValidDocumentId(recipeId)) {
+    if (!isValidDocumentId(recipeId)) {
       throw const RecipeFailure('削除対象のレシピが見つかりません。');
     }
     try {
@@ -173,7 +173,8 @@ class RecipeRepository {
     }
   }
 
-  bool _isValidDocumentId(String id) {
+  /// Firestore のドキュメントID（UID や recipeId 等）として安全か検証する。
+  static bool isValidDocumentId(String id) {
     return id.isNotEmpty && !id.contains('/') && id != '.' && id != '..';
   }
 

@@ -9,6 +9,7 @@ import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_storage.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
+import 'package:recipe_pocket/features/recipes/data/web_recipe_extractor.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
 
@@ -37,6 +38,11 @@ final aiUsageTrackerProvider = Provider<AiUsageTracker>((ref) {
 /// [ImagePicker] の Provider（テスト時にオーバーライド可能）。
 final imagePickerProvider = Provider<ImagePicker>((ref) {
   return ImagePicker();
+});
+
+/// [WebRecipeFetcher] の Provider（テスト時にオーバーライド可能）。
+final webRecipeFetcherProvider = Provider<WebRecipeFetcher>((ref) {
+  return HttpWebRecipeFetcher();
 });
 
 /// 生成済みサムネイルを Cloud Storage へ保存し、レシピドキュメントを更新するヘルパー。

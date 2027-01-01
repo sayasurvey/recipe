@@ -67,6 +67,17 @@ class _FakeAiService implements RecipeAiService {
   }
 
   @override
+  Future<ExtractedBookRecipe> extractRecipeFromWebContent({
+    required String sourceUrl,
+    required String contentText,
+    String? siteName,
+    String? pageTitle,
+    RecipePhotoInput? referencePhoto,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<GeneratedRecipeImage> generateRecipeThumbnail({
     required Recipe recipe,
     List<RecipePhotoInput> referencePhotos = const [],

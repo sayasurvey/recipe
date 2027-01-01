@@ -63,6 +63,21 @@ class AiConfig {
   /// AI 処理のタイムアウト（画像生成）。
   static const Duration imageGenTimeout = Duration(seconds: 60);
 
+  /// Web ページ HTML 取得のタイムアウト。
+  static const Duration webFetchTimeout = Duration(seconds: 15);
+
+  /// Web 参照画像ダウンロードのタイムアウト。
+  static const Duration webImageFetchTimeout = Duration(seconds: 10);
+
+  /// Web ページ HTML 読み込みの最大バイト数（4MB・OOM 防止）。
+  static const int maxWebHtmlBytes = 4 * 1024 * 1024;
+
+  /// Gemini へ送信する Web 本文テキストの最大文字数（トークンコスト保護）。
+  static const int maxWebContentChars = 12000;
+
+  /// Web リダイレクト追跡の最大回数。
+  static const int maxWebRedirects = 5;
+
   /// 月次画像生成のソフトリミット（仕様書 6.1 想定 45枚/月 に基づく安全目安）。
   static const int monthlyImageGenSoftLimit = 60;
 

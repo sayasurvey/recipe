@@ -123,6 +123,7 @@ class ExtractedRecipeCard extends StatelessWidget {
     required this.onToggleSelected,
     required this.onGenerateImage,
     required this.onEditInForm,
+    this.showSelectionCheckbox = true,
   });
 
   final ExtractedCandidateState candidate;
@@ -130,6 +131,7 @@ class ExtractedRecipeCard extends StatelessWidget {
   final ValueChanged<bool> onToggleSelected;
   final VoidCallback onGenerateImage;
   final VoidCallback onEditInForm;
+  final bool showSelectionCheckbox;
 
   @override
   Widget build(BuildContext context) {
@@ -147,12 +149,13 @@ class ExtractedRecipeCard extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Checkbox(
-                  value: candidate.selected,
-                  onChanged: isBusy || candidate.isSaved
-                      ? null
-                      : (value) => onToggleSelected(value ?? false),
-                ),
+                if (showSelectionCheckbox)
+                  Checkbox(
+                    value: candidate.selected,
+                    onChanged: isBusy || candidate.isSaved
+                        ? null
+                        : (value) => onToggleSelected(value ?? false),
+                  ),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(12),
                   child: SizedBox(

@@ -77,8 +77,11 @@ YouTubePageInfo extractYouTubePageInfo(String html, {String? videoId}) {
   thumbnailUrl ??= validateSafeImageUrl(
     metaMap['og:image'] ?? metaMap['twitter:image'],
   );
-  if (thumbnailUrl == null && videoId != null) {
-    thumbnailUrl = 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
+  if (thumbnailUrl == null && isValidYouTubeVideoId(videoId)) {
+    final safeVideoId = videoId!.trim();
+    thumbnailUrl = validateSafeImageUrl(
+      'https://i.ytimg.com/vi/$safeVideoId/hqdefault.jpg',
+    );
   }
 
   return YouTubePageInfo(

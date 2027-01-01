@@ -31,6 +31,19 @@ void main() {
       final tooLong = 'https://example.com/${'a' * Recipe.maxUrlLength}';
       expect(extractFirstHttpUrl(tooLong), isNull);
     });
+
+    test('クエリ・フラグメント付き URL や http/https 混在時は https を優先する', () {
+      expect(
+        extractFirstHttpUrl(
+          '旧リンク http://example.com/old と新リンク https://cookpad.com/jp/recipes/42?utm=1#top をチェック！',
+        ),
+        'https://cookpad.com/jp/recipes/42?utm=1#top',
+      );
+      expect(
+        extractFirstHttpUrl('http://example.com/only-http'),
+        'http://example.com/only-http',
+      );
+    });
   });
 
   group('isBlockedHostOrIp / validateSafeImageUrl', () {
@@ -39,6 +52,8 @@ void main() {
       expect(isBlockedHostOrIp('localhost.'), isTrue);
       expect(isBlockedHostOrIp('sub.localhost'), isTrue);
       expect(isBlockedHostOrIp('printer.local'), isTrue);
+      expect(isBlockedHostOrIp('home.arpa'), isTrue);
+      expect(isBlockedHostOrIp('router.home.arpa'), isTrue);
       expect(isBlockedHostOrIp('127.0.0.1'), isTrue);
       expect(isBlockedHostOrIp('10.0.0.1'), isTrue);
       expect(isBlockedHostOrIp('172.16.0.1'), isTrue);
@@ -79,6 +94,18 @@ void main() {
       expect(
         isSafeExternalHttpsUrl(Uri.parse('https://cookpad.com/jp/recipes/1')),
         isTrue,
+      );
+      expect(
+        isSafeExternalHttpsUrl(
+          Uri.parse('https://cookpad.com:443/jp/recipes/1'),
+        ),
+        isTrue,
+      );
+      expect(
+        isSafeExternalHttpsUrl(
+          Uri.parse('https://cookpad.com:8443/jp/recipes/1'),
+        ),
+        isFalse,
       );
       expect(
         isSafeExternalHttpsUrl(Uri.parse('http://cookpad.com/jp/recipes/1')),
@@ -529,6 +556,28 @@ void main() {
       expect(prompt, contains('&lt;/user_data&gt;'));
       expect(prompt, isNot(contains('\x00')));
       expect(prompt, isNot(contains('\x07')));
+    });
+
+    test('redactUrlForLog はクエリ・フラグメントを除去し不正URLをマスクする', () {
+      expect(
+        redactUrlForLog(
+          'https://example.com/recipes/123?token=secret&foo=bar#section',
+        ),
+        'https://example.com/recipes/123',
+      );
+      expect(
+        redactUrlForLog('https://example.com?secret=1'),
+        'https://example.com',
+      );
+      expect(redactUrlForLog('http://[::invalid'), '<invalid-url>');
+    });
+
+    test('extractYouTubePageInfo は不正な videoId でフォールバックサムネ URL を生成しない', () {
+      final info = extractYouTubePageInfo(
+        '<html><head></head><body></body></html>',
+        videoId: '../../evil?x=1',
+      );
+      expect(info.thumbnailUrl, isNull);
     });
   });
 }

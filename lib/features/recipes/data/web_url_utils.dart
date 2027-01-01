@@ -29,9 +29,10 @@ enum SupportedRecipeSite {
   ];
 }
 
-/// 貼り付けられたテキストから最初の安全な http(s) URL を抽出して正規化する。
+/// 貼り付けられたテキストから安全な http(s) URL を抽出して正規化する。
 ///
 /// 共有テキストのように URL の前後にタイトル文が含まれる場合にも対応する。
+/// `http://` と `https://` が混在する場合は `https://` を優先する。
 /// userinfo（`user:pass@`）を含む URL や [Recipe.maxUrlLength] を超える URL は拒否する。
 String? extractFirstHttpUrl(String rawInput) {
   final trimmed = rawInput.trim();
@@ -42,19 +43,71 @@ String? extractFirstHttpUrl(String rawInput) {
   if (direct != null && _isValidExtractedUri(direct, trimmed)) {
     return direct.toString();
   }
-  final match = RegExp(
+  final matches = RegExp(
     r'https?://[A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%]+',
-  ).firstMatch(trimmed);
-  if (match == null) {
-    return null;
+  ).allMatches(trimmed);
+  String? firstHttp;
+  for (final match in matches) {
+    // 末尾の句読点・閉じ括弧などを除去する
+    final candidate = match.group(0)!.replaceAll(RegExp(r'[).,;!?]+$'), '');
+    final parsed = Uri.tryParse(candidate);
+    if (parsed == null || !_isValidExtractedUri(parsed, candidate)) {
+      continue;
+    }
+    if (parsed.scheme == 'https') {
+      return parsed.toString();
+    }
+    firstHttp ??= parsed.toString();
   }
-  // 末尾の句読点・閉じ括弧などを除去する
-  final candidate = match.group(0)!.replaceAll(RegExp(r'[).,;!?]+$'), '');
-  final parsed = Uri.tryParse(candidate);
-  if (parsed == null || !_isValidExtractedUri(parsed, candidate)) {
-    return null;
+  return firstHttp;
+}
+
+/// 外部レシピ URL のバリデーション結果。
+class ValidatedExternalUrl {
+  const ValidatedExternalUrl.success({
+    required this.normalizedUrl,
+    required this.uri,
+    required this.site,
+  }) : errorMessage = null,
+       errorCode = null;
+
+  const ValidatedExternalUrl.failure({
+    required this.errorMessage,
+    required this.errorCode,
+  }) : normalizedUrl = null,
+       uri = null,
+       site = null;
+
+  final String? normalizedUrl;
+  final Uri? uri;
+  final SupportedRecipeSite? site;
+  final String? errorMessage;
+  final String? errorCode;
+
+  bool get isValid => normalizedUrl != null && uri != null && site != null;
+}
+
+/// 入力文字列から URL を抽出し、`https://` スキームであることを検証する共通関数。
+ValidatedExternalUrl validateExternalRecipeUrl(String rawInput) {
+  final normalizedUrl = extractFirstHttpUrl(rawInput);
+  if (normalizedUrl == null) {
+    return const ValidatedExternalUrl.failure(
+      errorMessage: '有効なURL（https://）を入力してください。',
+      errorCode: 'invalid_url',
+    );
   }
-  return parsed.toString();
+  final uri = Uri.parse(normalizedUrl);
+  if (uri.scheme != 'https') {
+    return const ValidatedExternalUrl.failure(
+      errorMessage: '安全のため https:// のURLを入力してください。',
+      errorCode: 'insecure_url',
+    );
+  }
+  return ValidatedExternalUrl.success(
+    normalizedUrl: normalizedUrl,
+    uri: uri,
+    site: detectRecipeSite(uri),
+  );
 }
 
 bool _isValidExtractedUri(Uri uri, String raw) {
@@ -103,7 +156,9 @@ bool isBlockedHostOrIp(String rawHost) {
   if (host == 'localhost' ||
       host.endsWith('.localhost') ||
       host.endsWith('.local') ||
-      host.endsWith('.internal')) {
+      host.endsWith('.internal') ||
+      host == 'home.arpa' ||
+      host.endsWith('.home.arpa')) {
     return true;
   }
 
@@ -216,9 +271,12 @@ bool _isBlockedIpv6(List<int> bytes) {
   return false;
 }
 
-/// 外部 Web 取得先 URL の安全性を検証する（`https` のみ、userinfo なし、プライベート IP 拒否）。
+/// 外部 Web 取得先 URL の安全性を検証する（`https` のみ、標準ポート 443 のみ、userinfo なし、プライベート IP 拒否）。
 bool isSafeExternalHttpsUrl(Uri uri) {
   if (uri.scheme != 'https') {
+    return false;
+  }
+  if (uri.hasPort && uri.port != 443) {
     return false;
   }
   if (uri.host.isEmpty || uri.userInfo.isNotEmpty) {
@@ -307,9 +365,17 @@ String? extractYouTubeVideoId(Uri uri) {
   return null;
 }
 
+/// YouTube 動画 ID として安全な形式か検証する。
+bool isValidYouTubeVideoId(String? raw) {
+  if (raw == null) {
+    return false;
+  }
+  return RegExp(r'^[A-Za-z0-9_-]{6,20}$').hasMatch(raw.trim());
+}
+
 String? _sanitizeVideoId(String raw) {
   final cleaned = raw.trim();
-  if (cleaned.isEmpty || !RegExp(r'^[A-Za-z0-9_-]{6,20}$').hasMatch(cleaned)) {
+  if (!isValidYouTubeVideoId(cleaned)) {
     return null;
   }
   return cleaned;

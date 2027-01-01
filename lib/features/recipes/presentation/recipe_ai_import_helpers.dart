@@ -18,7 +18,7 @@ class ExtractedCandidateState {
     this.savedRecipeId,
   });
 
-  final ExtractedBookRecipe extracted;
+  final ExtractedRecipe extracted;
   final bool selected;
   final GeneratedRecipeImage? thumbnail;
   final bool isGeneratingImage;

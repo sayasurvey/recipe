@@ -3,9 +3,11 @@ import 'package:recipe_pocket/features/recipes/data/recipe_ai_parser.dart';
 import 'package:recipe_pocket/features/recipes/data/web_url_utils.dart';
 
 /// HTML から `<title>` または `og:title` を抽出する。
-String? extractHtmlTitle(String html) {
-  final metaMap = extractMetaContents(html);
-  final ogTitle = metaMap['og:title'];
+///
+/// 既に [extractMetaContents] を呼び出し済みの場合は [metaMap] を渡して重複走査を避ける。
+String? extractHtmlTitle(String html, {Map<String, String>? metaMap}) {
+  final resolvedMeta = metaMap ?? extractMetaContents(html);
+  final ogTitle = resolvedMeta['og:title'];
   if (ogTitle != null) {
     return ogTitle;
   }
@@ -21,16 +23,21 @@ String? extractHtmlTitle(String html) {
 }
 
 /// HTML からプレビュー画像 URL（`og:image` / `twitter:image`）を抽出する。
-String? extractPreviewImageUrlFromHtml(String html) {
-  final metaMap = extractMetaContents(html);
-  final ogImage = metaMap['og:image'];
+///
+/// 既に [extractMetaContents] を呼び出し済みの場合は [metaMap] を渡して重複走査を避ける。
+String? extractPreviewImageUrlFromHtml(
+  String html, {
+  Map<String, String>? metaMap,
+}) {
+  final resolvedMeta = metaMap ?? extractMetaContents(html);
+  final ogImage = resolvedMeta['og:image'];
   if (ogImage != null) {
     final valid = validateSafeImageUrl(ogImage);
     if (valid != null) {
       return valid;
     }
   }
-  final twitterImage = metaMap['twitter:image'];
+  final twitterImage = resolvedMeta['twitter:image'];
   return validateSafeImageUrl(twitterImage);
 }
 

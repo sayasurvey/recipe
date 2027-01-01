@@ -119,8 +119,8 @@ String buildWebExtractionPrompt({
   return buffer.toString();
 }
 
-/// Gemini の JSON 文字列（Web / YouTube 単一レシピ抽出）を [ExtractedBookRecipe] へパースする。
-ExtractedBookRecipe parseWebRecipeJson(
+/// Gemini の JSON 文字列（Web / YouTube 単一レシピ抽出）を [ExtractedRecipe] へパースする。
+ExtractedRecipe parseWebRecipeJson(
   String rawJson, {
   required String sourceUrl,
 }) {
@@ -154,7 +154,7 @@ ExtractedBookRecipe parseWebRecipeJson(
   final cookingTimeMinutes = _parseCookingTime(decoded['cookingTimeMinutes']);
   final notes = nullableTrimmedText(decoded['notes']?.toString());
 
-  return ExtractedBookRecipe(
+  return ExtractedRecipe(
     recipe: Recipe(
       id: '',
       title: truncateText(title, Recipe.maxTitleLength),

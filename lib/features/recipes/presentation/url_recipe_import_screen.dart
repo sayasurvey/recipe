@@ -177,7 +177,8 @@ class _UrlRecipeImportScreenState extends ConsumerState<UrlRecipeImportScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '対応サイト（一部）: その他のレシピサイトも自動で読み込みます。',
+                    '対応サイト（一部）: その他のレシピサイトも自動で読み込みます。'
+                    '\n登録時は引用元としてURLがレシピに明記・保存されます。',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                     ),

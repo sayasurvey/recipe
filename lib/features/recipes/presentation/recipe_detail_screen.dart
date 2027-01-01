@@ -236,6 +236,7 @@ class _RecipeDetailBody extends StatelessWidget {
                     child: Padding(
                       padding: const EdgeInsets.all(14),
                       child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Icon(
                             recipe.sourceType == RecipeSourceType.web
@@ -248,16 +249,35 @@ class _RecipeDetailBody extends StatelessWidget {
                           Expanded(
                             // NOTE: 将来 sourceUrl をタップして外部ブラウザで開く機能を追加する際は、
                             // RecipeValidator.validateWebUrl と同様に http / https スキームのみ許可すること。
-                            child: Text(
-                              recipe.sourceType == RecipeSourceType.web
-                                  ? recipe.sourceUrl!
-                                  : [
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '引用元',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                if (recipe.sourceType == RecipeSourceType.web)
+                                  SelectableText(
+                                    recipe.sourceUrl!,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: colorScheme.primary,
+                                    ),
+                                  )
+                                else
+                                  Text(
+                                    [
                                       if (recipe.sourceBookTitle != null)
                                         recipe.sourceBookTitle!,
                                       if (recipe.sourceBookPage != null)
                                         recipe.sourceBookPage!,
                                     ].join(' / '),
-                              style: theme.textTheme.bodyMedium,
+                                    style: theme.textTheme.bodyMedium,
+                                  ),
+                              ],
                             ),
                           ),
                         ],

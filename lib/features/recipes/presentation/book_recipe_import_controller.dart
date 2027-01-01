@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
-import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
@@ -363,10 +362,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
             bookTitleHint: bookTitleHint,
             bookPageHint: bookPageHint,
           );
-      final uid = await resolveCurrentUid(ref);
-      if (uid != null) {
-        await ref.read(aiUsageTrackerProvider).recordExtractUsage(uid);
-      }
+      await recordExtractUsageBestEffort(ref);
       if (!ref.mounted) {
         return;
       }
@@ -449,10 +445,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
         prompt: generated.prompt,
       );
       if (recordUsage) {
-        final uid = await resolveCurrentUid(ref);
-        if (uid != null) {
-          await ref.read(aiUsageTrackerProvider).recordImageGenUsage(uid);
-        }
+        await recordImageGenUsageBestEffort(ref);
       }
       if (!ref.mounted) {
         return false;
@@ -559,12 +552,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       );
     } finally {
       if (successCount > 0) {
-        final uid = await resolveCurrentUid(ref);
-        if (uid != null) {
-          await ref
-              .read(aiUsageTrackerProvider)
-              .recordImageGenUsage(uid, count: successCount);
-        }
+        await recordImageGenUsageBestEffort(ref, count: successCount);
       }
       if (ref.mounted) {
         state = state.copyWith(isGeneratingAll: false, statusMessage: null);

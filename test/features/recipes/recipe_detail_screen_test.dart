@@ -140,9 +140,15 @@ void main() {
     expect(find.byIcon(Icons.star_rounded), findsNWidgets(5));
     expect(find.text('4.5'), findsNothing);
     expect(find.text('Webサイト'), findsOneWidget);
+    expect(find.text('引用元'), findsOneWidget);
     expect(find.text('https://example.com/recipe/1'), findsOneWidget);
     expect(find.text('鶏むね肉'), findsOneWidget);
     expect(find.text('300g'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('鶏むね肉を切る'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('鶏むね肉を切る'), findsOneWidget);
     expect(find.text('繊維を断つ'), findsOneWidget);
     await tester.scrollUntilVisible(

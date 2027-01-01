@@ -152,10 +152,12 @@ Future<List<InternetAddress>> _publicHostLookup(String host) async => [
 HttpWebRecipeFetcher _createFetcher(
   _FakeHttpClient client, {
   Future<List<InternetAddress>> Function(String host)? hostLookup,
+  Duration fetchTimeout = AiConfig.webFetchTimeout,
 }) {
   return HttpWebRecipeFetcher(
     httpClientFactory: () => client,
     hostLookup: hostLookup ?? _publicHostLookup,
+    fetchTimeout: fetchTimeout,
   );
 }
 
@@ -622,5 +624,187 @@ void main() {
       fetcher.close();
       expect(client.closed, isTrue);
     });
+
+    test('32KB以上の通常HTMLおよびYouTube HTMLを Isolate.run 経路で解析できる', () async {
+      final padding = '<!-- ${'a' * (34 * 1024)} -->';
+      final htmlClient = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html; charset=utf-8',
+          bodyBytes: utf8.encode(
+            '<html><head><title>大容量テストレシピ</title></head><body>$padding<p>玉ねぎ 1個</p></body></html>',
+          ),
+        ),
+      );
+      final htmlData = await _createFetcher(htmlClient).fetchRecipePage(
+        'https://example.com/large-html',
+      );
+      expect(htmlData.pageTitle, '大容量テストレシピ');
+      expect(htmlData.cleanedText, contains('玉ねぎ 1個'));
+
+      final ytClient = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html; charset=utf-8',
+          bodyBytes: utf8.encode(
+            '<html><head></head><body>$padding'
+            '<script>var ytInitialPlayerResponse = {"videoDetails":{"title":"大容量YouTube料理","author":"料理人","shortDescription":"にんじん 1本"}};</script>'
+            '</body></html>',
+          ),
+        ),
+      );
+      final ytData = await _createFetcher(ytClient).fetchRecipePage(
+        'https://www.youtube.com/watch?v=AbCdEf12345',
+      );
+      expect(ytData.site, SupportedRecipeSite.youtube);
+      expect(ytData.pageTitle, '大容量YouTube料理');
+      expect(ytData.cleanedText, contains('にんじん 1本'));
+    });
+
+    test('303 / 307 / 308 リダイレクトを追従して取得できる', () async {
+      for (final statusCode in [
+        HttpStatus.seeOther,
+        HttpStatus.temporaryRedirect,
+        HttpStatus.permanentRedirect,
+      ]) {
+        final client = _FakeHttpClient((uri) async {
+          if (uri.path == '/redirect') {
+            return _FakeHttpClientResponse(
+              statusCode: statusCode,
+              location: '/target',
+            );
+          }
+          return _FakeHttpClientResponse(
+            statusCode: HttpStatus.ok,
+            contentType: 'text/html; charset=utf-8',
+            bodyBytes: utf8.encode('<p>status-$statusCode</p>'),
+          );
+        });
+        final data = await _createFetcher(client).fetchRecipePage(
+          'https://example.com/redirect',
+        );
+        expect(data.cleanedText, contains('status-$statusCode'));
+      }
+    });
+
+    test('Content-Type 未指定かつ先頭に NUL バイトを含むバイナリ応答を拒否する', () async {
+      final client = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          bodyBytes: [0x25, 0x50, 0x44, 0x46, 0x00, 0x01, 0x02],
+        ),
+      );
+      await expectLater(
+        _createFetcher(client).fetchRecipePage('https://example.com/binary'),
+        throwsA(
+          isA<WebRecipeExtractorFailure>().having(
+            (e) => e.code,
+            'code',
+            'unsupported_content_type',
+          ),
+        ),
+      );
+    });
+
+    test('非標準ポート（:8443）へのアクセスを拒否する', () async {
+      final client = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html',
+          bodyBytes: utf8.encode('<p>secret</p>'),
+        ),
+      );
+      await expectLater(
+        _createFetcher(client).fetchRecipePage('https://example.com:8443/r'),
+        throwsA(
+          isA<WebRecipeExtractorFailure>().having(
+            (e) => e.code,
+            'code',
+            'blocked_port',
+          ),
+        ),
+      );
+      expect(client.requestedUris, isEmpty);
+    });
+
+    test('レスポンスストリーム送信中のタイムアウトを timeout エラーへ変換する', () async {
+      final controller = StreamController<List<int>>();
+      addTearDown(controller.close);
+      final client = _FakeHttpClient(
+        (_) async => _SlowHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html',
+          stream: controller.stream,
+        ),
+      );
+      final fetcher = _createFetcher(
+        client,
+        fetchTimeout: const Duration(milliseconds: 100),
+      );
+      // タイムアウト未満の間隔でチャンクを送り続けても全体タイムアウトで中断されることを確認
+      final timer = Timer.periodic(const Duration(milliseconds: 30), (_) {
+        if (!controller.isClosed) {
+          controller.add(utf8.encode('<div>a</div>'));
+        }
+      });
+      addTearDown(timer.cancel);
+      final future = fetcher.fetchRecipePage('https://example.com/slow');
+      await expectLater(
+        future,
+        throwsA(
+          isA<WebRecipeExtractorFailure>().having(
+            (e) => e.code,
+            'code',
+            'timeout',
+          ),
+        ),
+      );
+    });
   });
+}
+
+class _SlowHttpClientResponse extends Stream<List<int>>
+    implements HttpClientResponse {
+  _SlowHttpClientResponse({
+    required this.statusCode,
+    required String contentType,
+    required this.stream,
+  }) : headers = _FakeHttpHeaders() {
+    headers.contentType = ContentType.parse(contentType);
+  }
+
+  @override
+  final int statusCode;
+
+  @override
+  final _FakeHttpHeaders headers;
+
+  final Stream<List<int>> stream;
+
+  @override
+  int get contentLength => -1;
+
+  @override
+  bool get isRedirect => false;
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int> event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    return stream.listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
+  }
+
+  @override
+  Future<E> drain<E>([E? futureValue]) async => futureValue as E;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

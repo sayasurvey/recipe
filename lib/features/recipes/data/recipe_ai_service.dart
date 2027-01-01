@@ -77,7 +77,7 @@ abstract interface class RecipeAiService {
   });
 
   /// Web ページ本文または YouTube 動画概要欄からレシピ情報を構造化抽出する。
-  Future<ExtractedBookRecipe> extractRecipeFromWebContent({
+  Future<ExtractedRecipe> extractRecipeFromWebContent({
     required String sourceUrl,
     required String contentText,
     String? siteName,
@@ -234,7 +234,7 @@ class FirebaseRecipeAiService implements RecipeAiService {
   }
 
   @override
-  Future<ExtractedBookRecipe> extractRecipeFromWebContent({
+  Future<ExtractedRecipe> extractRecipeFromWebContent({
     required String sourceUrl,
     required String contentText,
     String? siteName,
@@ -278,8 +278,8 @@ class FirebaseRecipeAiService implements RecipeAiService {
     );
   }
 
-  /// Gemini の JSON 文字列（Web / YouTube 単一レシピ）を [ExtractedBookRecipe] へパースする。
-  static ExtractedBookRecipe parseExtractedWebRecipe(
+  /// Gemini の JSON 文字列（Web / YouTube 単一レシピ）を [ExtractedRecipe] へパースする。
+  static ExtractedRecipe parseExtractedWebRecipe(
     String rawJson, {
     required String sourceUrl,
   }) {

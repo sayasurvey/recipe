@@ -66,11 +66,13 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
   HttpWebRecipeFetcher({
     HttpClient Function()? httpClientFactory,
     Future<List<InternetAddress>> Function(String host)? hostLookup,
+    this.fetchTimeout = AiConfig.webFetchTimeout,
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new,
        _hostLookup = hostLookup ?? InternetAddress.lookup;
 
   final HttpClient Function() _httpClientFactory;
   final Future<List<InternetAddress>> Function(String host) _hostLookup;
+  final Duration fetchTimeout;
   HttpClient? _client;
 
   /// Isolate 起動オーバーヘッドを避けるため、この文字数以上の HTML のみ別 Isolate で解析する。
@@ -100,21 +102,22 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
 
   @override
   Future<FetchedWebRecipeData> fetchRecipePage(String rawInput) async {
-    final normalizedUrl = extractFirstHttpUrl(rawInput);
-    if (normalizedUrl == null) {
-      throw const WebRecipeExtractorFailure(
-        '有効なURL（https://）を入力してください。',
-        code: 'invalid_url',
+    final validated = validateExternalRecipeUrl(rawInput);
+    if (!validated.isValid) {
+      throw WebRecipeExtractorFailure(
+        validated.errorMessage!,
+        code: validated.errorCode,
       );
     }
 
-    final uri = Uri.parse(normalizedUrl);
+    final normalizedUrl = validated.normalizedUrl!;
+    final uri = validated.uri!;
+    final site = validated.site!;
     await _assertSafeExternalUri(
       uri,
       isRedirect: false,
-      timeout: AiConfig.webFetchTimeout,
+      timeout: fetchTimeout,
     );
-    final site = detectRecipeSite(uri);
 
     if (site == SupportedRecipeSite.youtube) {
       return _fetchYouTubeRecipe(uri, normalizedUrl);
@@ -122,7 +125,7 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
 
     final html = await _getStringWithRedirects(
       uri,
-      timeout: AiConfig.webFetchTimeout,
+      timeout: fetchTimeout,
       maxBytes: AiConfig.maxWebHtmlBytes,
     );
 
@@ -160,7 +163,7 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
 
     final html = await _getStringWithRedirects(
       canonicalWatchUri,
-      timeout: AiConfig.webFetchTimeout,
+      timeout: fetchTimeout,
       maxBytes: AiConfig.maxWebHtmlBytes,
     );
     var info = html.length >= _isolateParseThresholdChars
@@ -273,7 +276,25 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
       accept: 'text/html,application/xhtml+xml,application/json;q=0.9',
       isValidContentType: _allowedHtmlMimeTypes.contains,
     );
+    if (_looksLikeBinaryResponse(bytes)) {
+      throw const WebRecipeExtractorFailure(
+        '対応していないコンテンツ形式のため取得できませんでした。',
+        code: 'unsupported_content_type',
+      );
+    }
     return utf8.decode(bytes, allowMalformed: true);
+  }
+
+  /// `Content-Type` 欠落時に任意バイナリがテキスト抽出へ流入するのを防ぐ簡易判定。
+  static bool _looksLikeBinaryResponse(Uint8List bytes) {
+    const sampleLimit = 4096;
+    final len = bytes.length < sampleLimit ? bytes.length : sampleLimit;
+    for (var i = 0; i < len; i++) {
+      if (bytes[i] == 0x00) {
+        return true;
+      }
+    }
+    return false;
   }
 
   Future<void> _assertSafeExternalUri(
@@ -289,6 +310,14 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
         code: isRedirect ? 'invalid_redirect' : 'insecure_url',
       );
     }
+    if (uri.hasPort && uri.port != 443) {
+      throw WebRecipeExtractorFailure(
+        isRedirect
+            ? '安全でないリダイレクト先が検出されたため取得を中断しました。'
+            : '標準ポート以外のURLにはアクセスできません。',
+        code: isRedirect ? 'invalid_redirect' : 'blocked_port',
+      );
+    }
     if (uri.host.isEmpty || uri.userInfo.isNotEmpty || isBlockedHostOrIp(uri.host)) {
       throw WebRecipeExtractorFailure(
         isRedirect
@@ -298,7 +327,9 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
       );
     }
 
-    // DNS リバインディング対策: IP リテラルでない場合は解決先 IP をすべて検証する
+    // DNS リバインディング対策: IP リテラルでない場合は解決先 IP をすべて検証する。
+    // NOTE: モバイルクライアント側通信のため、検証後と HttpClient.getUrl 内部の
+    // 再解決の間（TOCTOU）は TLS SNI / Host 整合性維持を優先し、リスク受容の前提とする。
     var host = uri.host.trim().toLowerCase();
     if (host.startsWith('[') && host.endsWith(']')) {
       host = host.substring(1, host.length - 1);
@@ -409,8 +440,18 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
           );
         }
 
+        final stopwatch = Stopwatch()..start();
         final builder = BytesBuilder(copy: false);
-        await for (final chunk in response.timeout(timeout)) {
+        Duration remainingTimeout() {
+          final remaining = timeout - stopwatch.elapsed;
+          if (remaining <= Duration.zero) {
+            throw TimeoutException('Response body read exceeded total timeout');
+          }
+          return remaining;
+        }
+
+        await for (final chunk in response.timeout(remainingTimeout())) {
+          remainingTimeout();
           if (builder.length + chunk.length > maxBytes) {
             throw const WebRecipeExtractorFailure(
               'ページサイズが大きすぎるため取得できませんでした。',
@@ -455,6 +496,7 @@ FetchedWebRecipeData? _parseWebHtml(
   required String normalizedUrl,
   required SupportedRecipeSite site,
 }) {
+  final metaMap = extractMetaContents(html);
   final jsonLd = parseJsonLdRecipeFromHtml(html, sourceUrl: normalizedUrl);
   if (jsonLd != null) {
     return FetchedWebRecipeData(
@@ -463,8 +505,9 @@ FetchedWebRecipeData? _parseWebHtml(
       structuredRecipe: jsonLd.recipe,
       description: jsonLd.description,
       previewImageUrl:
-          jsonLd.previewImageUrl ?? extractPreviewImageUrlFromHtml(html),
-      pageTitle: extractHtmlTitle(html),
+          jsonLd.previewImageUrl ??
+          extractPreviewImageUrlFromHtml(html, metaMap: metaMap),
+      pageTitle: extractHtmlTitle(html, metaMap: metaMap),
     );
   }
 
@@ -473,15 +516,15 @@ FetchedWebRecipeData? _parseWebHtml(
     return null;
   }
 
-  final metaMap = extractMetaContents(html);
   final description = truncateNullableText(
     metaMap['og:description'] ?? metaMap['description'],
     AiConfig.maxDescriptionLength,
   );
-  final previewImageUrl = validateSafeImageUrl(
-    metaMap['og:image'] ?? metaMap['twitter:image'],
+  final previewImageUrl = extractPreviewImageUrlFromHtml(
+    html,
+    metaMap: metaMap,
   );
-  final pageTitle = metaMap['og:title'] ?? extractHtmlTitle(html);
+  final pageTitle = extractHtmlTitle(html, metaMap: metaMap);
 
   return FetchedWebRecipeData(
     sourceUrl: normalizedUrl,

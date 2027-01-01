@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -366,6 +368,11 @@ void main() {
     );
     expect(find.text('構造化データから抽出'), findsOneWidget);
     expect(find.text('簡単肉じゃが'), findsOneWidget);
+    expect(find.text('引用元'), findsOneWidget);
+    expect(
+      find.text('https://cookpad.com/jp/recipes/123'),
+      findsWidgets,
+    );
     expect(find.text('サイト・動画の画像を参考にする'), findsOneWidget);
 
     // サムネイル生成を実行
@@ -1067,4 +1074,70 @@ void main() {
 
     expect(find.text('https://cookpad.com/jp/recipes/999'), findsOneWidget);
   });
+
+  testWidgets('抽出中（isBusy）は入力欄と抽出ボタンが無効化される', (tester) async {
+    final completer = Completer<FetchedWebRecipeData>();
+    final fetcher = _CompleterWebRecipeFetcher(completer.future);
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: _FakeRecipeAiService(),
+        repository: _FakeRecipeRepository(),
+        storage: _FakeRecipeImageStorage(),
+        tracker: _FakeAiUsageTracker(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://cookpad.com/jp/recipes/123',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pump();
+
+    final textField = tester.widget<TextField>(find.byType(TextField).first);
+    expect(textField.enabled, isFalse);
+    final extractButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'URLからレシピを読み取る'),
+    );
+    expect(extractButton.onPressed, isNull);
+
+    completer.complete(
+      const FetchedWebRecipeData(
+        sourceUrl: 'https://cookpad.com/jp/recipes/123',
+        site: SupportedRecipeSite.cookpad,
+        structuredRecipe: Recipe(
+          id: '',
+          title: '完了レシピ',
+          sourceType: RecipeSourceType.web,
+          sourceUrl: 'https://cookpad.com/jp/recipes/123',
+          servings: 2,
+          ingredients: [Ingredient(id: 'ing_1', name: '塩', amount: '少々')],
+          steps: [RecipeStep(order: 1, instruction: '混ぜる')],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('完了レシピ'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('完了レシピ'), findsOneWidget);
+  });
+}
+
+class _CompleterWebRecipeFetcher implements WebRecipeFetcher {
+  _CompleterWebRecipeFetcher(this._future);
+
+  final Future<FetchedWebRecipeData> _future;
+
+  @override
+  Future<FetchedWebRecipeData> fetchRecipePage(String rawInput) => _future;
+
+  @override
+  Future<RecipePhotoInput?> fetchReferenceImage(String imageUrl) async => null;
 }

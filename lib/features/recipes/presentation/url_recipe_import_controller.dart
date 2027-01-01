@@ -4,6 +4,7 @@ import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/data/web_recipe_extractor.dart';
+import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_import_helpers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 
@@ -146,23 +147,16 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
       return;
     }
 
-    final normalizedUrl = extractFirstHttpUrl(rawInput);
-    if (normalizedUrl == null) {
+    final validated = validateExternalRecipeUrl(rawInput);
+    if (!validated.isValid) {
       state = state.copyWith(
-        errorMessage: '有効なURL（https://）を入力してください。',
+        errorMessage: validated.errorMessage,
       );
       return;
     }
 
-    final parsedUri = Uri.parse(normalizedUrl);
-    if (parsedUri.scheme != 'https') {
-      state = state.copyWith(
-        errorMessage: '安全のため https:// のURLを入力してください。',
-      );
-      return;
-    }
-
-    final site = detectRecipeSite(parsedUri);
+    final normalizedUrl = validated.normalizedUrl!;
+    final site = validated.site!;
     // 再取得失敗時に古い結果と新しいエラーが混在しないよう、開始時点で抽出結果をクリアする
     state = state.copyWith(
       detectedSite: site,
@@ -421,10 +415,15 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
     );
 
     try {
+      // 法的配慮のため、URL 取り込み時は必ず sourceType=web と引用元 URL を保持して保存する
+      final recipeToSave = _ensureWebSourceUrl(
+        candidate.extracted.recipe,
+        fallbackUrl: state.sourceUrl,
+      );
       final result = await ref
           .read(recipeImageUpdaterProvider)
           .createRecipeWithOptionalThumbnail(
-            recipe: candidate.extracted.recipe,
+            recipe: recipeToSave,
             thumbnail: candidate.thumbnail,
           );
       if (!ref.mounted) {
@@ -436,6 +435,7 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
           savedRecipeId: result.recipeId,
           thumbnail: null,
         ),
+        referenceImage: null,
         isSaving: false,
         statusMessage: null,
       );
@@ -473,7 +473,7 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
   /// 画面側で詳細画面からの再設定を案内する。
   Future<String?> completeFormSave(String recipeId) async {
     final candidate = state.candidate;
-    if (candidate == null) {
+    if (candidate == null || candidate.isSaved || state.isSaving) {
       return null;
     }
     final thumbnail = candidate.thumbnail;
@@ -483,6 +483,7 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
         savedRecipeId: recipeId,
         thumbnail: null,
       ),
+      referenceImage: null,
     );
     if (thumbnail == null) {
       return null;
@@ -511,5 +512,25 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
         state = state.copyWith(isSaving: false, statusMessage: null);
       }
     }
+  }
+
+  /// 引用元 URL が欠落している場合に [fallbackUrl] で補完する。
+  static Recipe _ensureWebSourceUrl(
+    Recipe recipe, {
+    required String? fallbackUrl,
+  }) {
+    final existing = recipe.sourceUrl?.trim();
+    final resolvedUrl = (existing != null && existing.isNotEmpty)
+        ? existing
+        : fallbackUrl?.trim();
+    if (recipe.sourceType == RecipeSourceType.web &&
+        existing != null &&
+        existing.isNotEmpty) {
+      return recipe;
+    }
+    return recipe.copyWith(
+      sourceType: RecipeSourceType.web,
+      sourceUrl: resolvedUrl,
+    );
   }
 }

@@ -7,6 +7,18 @@ import 'package:recipe_pocket/features/recipes/data/recipe_ai_parser.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 
+/// AI 処理時に発生するエラーコード定数。
+abstract final class RecipeAiErrorCode {
+  static const String noRecipeFound = 'no_recipe_found';
+  static const String timeout = 'timeout';
+  static const String quotaExceeded = 'quota_exceeded';
+  static const String permissionDenied = 'permission_denied';
+  static const String modelNotFound = 'model_not_found';
+  static const String unsupportedImageFormat = 'unsupported_image_format';
+  static const String aiError = 'ai_error';
+  static const String unknown = 'unknown';
+}
+
 /// AI 処理時に発生するユーザー向けエラー。
 class RecipeAiFailure implements Exception {
   const RecipeAiFailure(this.message, {this.code});
@@ -346,7 +358,7 @@ class FirebaseRecipeAiService implements RecipeAiService {
     } on RecipeAiFailure {
       rethrow;
     } on TimeoutException {
-      throw RecipeAiFailure(timeoutMessage, code: 'timeout');
+      throw RecipeAiFailure(timeoutMessage, code: RecipeAiErrorCode.timeout);
     } on FirebaseAIException catch (e) {
       throw RecipeAiFailure(
         mapFirebaseAiError(e, fallback: fallbackMessage),
@@ -357,7 +369,10 @@ class FirebaseRecipeAiService implements RecipeAiService {
         debugPrint('$operationName error: $e\n$st');
       }
       final detail = kDebugMode ? '\n\n[デバッグ詳細]\n$e' : '';
-      throw RecipeAiFailure('$unexpectedMessage$detail', code: 'unknown');
+      throw RecipeAiFailure(
+        '$unexpectedMessage$detail',
+        code: RecipeAiErrorCode.unknown,
+      );
     }
   }
 
@@ -390,7 +405,7 @@ class FirebaseRecipeAiService implements RecipeAiService {
           if (detectedMime == null) {
             throw const RecipeAiFailure(
               '生成された画像形式に対応していません（JPEG / PNG / WebP のみ）。再試行してください。',
-              code: 'unsupported_image_format',
+              code: RecipeAiErrorCode.unsupportedImageFormat,
             );
           }
           return GeneratedRecipeImage(
@@ -440,15 +455,15 @@ class FirebaseRecipeAiService implements RecipeAiService {
   static String normalizeFirebaseAiErrorCode(FirebaseAIException error) {
     final msg = error.message.toLowerCase();
     if (msg.contains('quota') || msg.contains('resource_exhausted')) {
-      return 'quota_exceeded';
+      return RecipeAiErrorCode.quotaExceeded;
     }
     if (msg.contains('permission') || msg.contains('app check')) {
-      return 'permission_denied';
+      return RecipeAiErrorCode.permissionDenied;
     }
     if (msg.contains('not found') || msg.contains('model')) {
-      return 'model_not_found';
+      return RecipeAiErrorCode.modelNotFound;
     }
-    return 'ai_error';
+    return RecipeAiErrorCode.aiError;
   }
 
   /// [FirebaseAIException] をユーザー向け日本語メッセージへ変換する。
@@ -463,10 +478,12 @@ class FirebaseRecipeAiService implements RecipeAiService {
         ? '\n\n[デバッグ詳細]\n${error.message.trim()}'
         : '';
     return switch (normalizeFirebaseAiErrorCode(error)) {
-      'quota_exceeded' => 'AIの利用上限に達しています。しばらく待ってから再試行してください。$detail',
-      'permission_denied' =>
+      RecipeAiErrorCode.quotaExceeded =>
+        'AIの利用上限に達しています。しばらく待ってから再試行してください。$detail',
+      RecipeAiErrorCode.permissionDenied =>
         'AIサービスへのアクセス権限が確認できませんでした。Firebase設定を確認してください。$detail',
-      'model_not_found' => '指定されたAIモデルが利用できませんでした。設定を確認してください。$detail',
+      RecipeAiErrorCode.modelNotFound =>
+        '指定されたAIモデルが利用できませんでした。設定を確認してください。$detail',
       _ => '$fallback$detail',
     };
   }

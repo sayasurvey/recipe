@@ -638,5 +638,100 @@ void main() {
       expect(withCharset, isNotNull);
       expect(withCharset!.recipe.title, 'charset付きレシピ');
     });
+
+    test('大量の空白・空行・コメント・script の後ろにある本文でも欠落しない', () {
+      final paddedHtml =
+          '<html><body>'
+          '<!-- ${'コメント' * 300} -->'
+          '<script>${'var x = 1;' * 500}</script>'
+          '<div>${' \t\r\n ' * 6000}</div>'
+          '<p>材料: 豚バラ肉 200g</p>'
+          '<p>手順: フライパンでカリッと焼く</p>'
+          '</body></html>';
+      final text = extractCleanedBodyText(paddedHtml, maxChars: 12000);
+      expect(text, contains('豚バラ肉 200g'));
+      expect(text, contains('フライパンでカリッと焼く'));
+    });
+
+    test('URL 内の括弧ペアが釣り合っている場合は末尾の閉じ括弧を保持する', () {
+      expect(
+        extractFirstHttpUrl('参考レシピ https://example.com/recipe_(simple)'),
+        'https://example.com/recipe_(simple)',
+      );
+      expect(
+        extractFirstHttpUrl('（参考: https://example.com/recipe_(simple)）'),
+        'https://example.com/recipe_(simple)',
+      );
+      expect(
+        extractFirstHttpUrl('(https://example.com/recipe)'),
+        'https://example.com/recipe',
+      );
+    });
+
+    test('予約済み・TEST-NET IPv4 アドレスも SSRF 対策でブロックする', () {
+      expect(isBlockedHostOrIp('192.0.0.1'), isTrue);
+      expect(isBlockedHostOrIp('192.0.2.1'), isTrue);
+      expect(isBlockedHostOrIp('198.51.100.1'), isTrue);
+      expect(isBlockedHostOrIp('203.0.113.1'), isTrue);
+    });
+
+    test('JSON-LD の prepTime+cookTime 合算・上限クランプ・安全でない image 除外', () {
+      final manyIngredients = List.generate(
+        Recipe.maxIngredients + 5,
+        (i) => '"材料${i + 1} 10g"',
+      ).join(',');
+      final html = '''
+      <html><head>
+      <script type="application/ld+json">
+      {
+        "@type": "Recipe",
+        "name": "時間合算レシピ",
+        "prepTime": "PT15M",
+        "cookTime": "PT10H30M",
+        "image": [
+          "http://example.com/insecure.jpg",
+          "https://127.0.0.1/private.jpg",
+          "https://example.com/valid.jpg"
+        ],
+        "recipeIngredient": [$manyIngredients],
+        "recipeInstructions": ["焼く"]
+      }
+      </script>
+      </head></html>
+      ''';
+      final result = parseJsonLdRecipeFromHtml(
+        html,
+        sourceUrl: 'https://example.com/recipe',
+      );
+      expect(result, isNotNull);
+      expect(result!.recipe.cookingTimeMinutes, 645);
+      expect(result.recipe.ingredients.length, Recipe.maxIngredients);
+      expect(result.previewImageUrl, 'https://example.com/valid.jpg');
+
+      const clampedTimeHtml = '''
+      <html><head>
+      <script type="application/ld+json">
+      {
+        "@type": "Recipe",
+        "name": "超長時間レシピ",
+        "totalTime": "P30D",
+        "image": "http://example.com/only-insecure.jpg",
+        "recipeIngredient": ["塩 少々"],
+        "recipeInstructions": ["熟成する"]
+      }
+      </script>
+      </head></html>
+      ''';
+      final clamped = parseJsonLdRecipeFromHtml(
+        clampedTimeHtml,
+        sourceUrl: 'https://example.com/long',
+      );
+      expect(clamped, isNotNull);
+      expect(
+        clamped!.recipe.cookingTimeMinutes,
+        Recipe.maxCookingTimeMinutes,
+      );
+      expect(clamped.previewImageUrl, isNull);
+    });
   });
 }

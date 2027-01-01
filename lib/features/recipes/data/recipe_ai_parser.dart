@@ -131,7 +131,7 @@ ExtractedRecipe parseWebRecipeJson(
   if (hasRecipe == false) {
     throw const RecipeAiFailure(
       'このページまたは動画概要欄からはレシピ情報を見つけられませんでした。',
-      code: 'no_recipe_found',
+      code: RecipeAiErrorCode.noRecipeFound,
     );
   }
 
@@ -139,7 +139,7 @@ ExtractedRecipe parseWebRecipeJson(
   if (title == null) {
     throw const RecipeAiFailure(
       'レシピ名を読み取れませんでした。別のURLでお試しください。',
-      code: 'no_recipe_found',
+      code: RecipeAiErrorCode.noRecipeFound,
     );
   }
 
@@ -148,7 +148,7 @@ ExtractedRecipe parseWebRecipeJson(
   if (ingredients.isEmpty && steps.isEmpty) {
     throw const RecipeAiFailure(
       '材料や手順が記載されていないため抽出できませんでした。',
-      code: 'no_recipe_found',
+      code: RecipeAiErrorCode.noRecipeFound,
     );
   }
 

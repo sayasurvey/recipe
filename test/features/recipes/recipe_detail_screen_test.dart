@@ -293,4 +293,21 @@ void main() {
     expect(fakeRepo.deletedIds, ['r1']);
     expect(fakeStorage.deletedPaths, ['test_uid:users/test_uid/recipes/r1.jpg']);
   });
+
+  testWidgets('Web出典レシピで引用元ラベルと SelectableText を表示する', (tester) async {
+    await tester.pumpWidget(
+      _buildDetailTestApp(recipeState: AsyncData(_sampleRecipe())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('引用元'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is SelectableText &&
+            (widget.data?.contains('https://example.com/recipe/1') ?? false),
+      ),
+      findsOneWidget,
+    );
+  });
 }

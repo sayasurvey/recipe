@@ -68,6 +68,8 @@ enum SupportedRecipeSite {
 ///
 /// 共有テキストのように URL の前後にタイトル文が含まれる場合にも対応する。
 /// `http://` と `https://` が混在する場合は `https://` を優先する。
+/// `insecure_url` エラーを適切に通知するため、この関数では `http://` も抽出対象とし、
+/// 実際のスキーム許可（`https://` 限定）は [validateExternalRecipeUrl] で行う二段構成とする。
 /// userinfo（`user:pass@`）を含む URL や [Recipe.maxUrlLength] を超える URL は拒否する。
 String? extractFirstHttpUrl(String rawInput) {
   final trimmed = rawInput.trim();
@@ -83,8 +85,8 @@ String? extractFirstHttpUrl(String rawInput) {
   ).allMatches(trimmed);
   String? firstHttp;
   for (final match in matches) {
-    // 末尾の句読点・閉じ括弧などを除去する
-    final candidate = match.group(0)!.replaceAll(RegExp(r'[).,;!?]+$'), '');
+    // 末尾の句読点・閉じ括弧などを除去する（ただし URL 内で括弧が釣り合っている ')' は残す）
+    final candidate = _trimTrailingPunctuation(match.group(0)!);
     final parsed = Uri.tryParse(candidate);
     if (parsed == null || !_isValidExtractedUri(parsed, candidate)) {
       continue;
@@ -95,6 +97,31 @@ String? extractFirstHttpUrl(String rawInput) {
     firstHttp ??= parsed.toString();
   }
   return firstHttp;
+}
+
+String _trimTrailingPunctuation(String raw) {
+  var result = raw;
+  while (result.isNotEmpty) {
+    final last = result[result.length - 1];
+    if (last == '.' ||
+        last == ',' ||
+        last == ';' ||
+        last == '!' ||
+        last == '?') {
+      result = result.substring(0, result.length - 1);
+      continue;
+    }
+    if (last == ')') {
+      final openCount = '('.allMatches(result).length;
+      final closeCount = ')'.allMatches(result).length;
+      if (closeCount > openCount) {
+        result = result.substring(0, result.length - 1);
+        continue;
+      }
+    }
+    break;
+  }
+  return result;
 }
 
 /// 外部レシピ URL のバリデーション結果。
@@ -218,6 +245,7 @@ bool _isBlockedIpv4(List<int> bytes) {
   }
   final b0 = bytes[0];
   final b1 = bytes[1];
+  final b2 = bytes[2];
   // 0.0.0.0/8 (未指定)
   if (b0 == 0) return true;
   // 10.0.0.0/8 (プライベート)
@@ -230,10 +258,18 @@ bool _isBlockedIpv4(List<int> bytes) {
   if (b0 == 169 && b1 == 254) return true;
   // 172.16.0.0/12 (プライベート)
   if (b0 == 172 && b1 >= 16 && b1 <= 31) return true;
+  // 192.0.0.0/24 (IETF Protocol Assignments)
+  if (b0 == 192 && b1 == 0 && b2 == 0) return true;
+  // 192.0.2.0/24 (TEST-NET-1)
+  if (b0 == 192 && b1 == 0 && b2 == 2) return true;
   // 192.168.0.0/16 (プライベート)
   if (b0 == 192 && b1 == 168) return true;
   // 198.18.0.0/15 (ベンチマーク)
   if (b0 == 198 && (b1 == 18 || b1 == 19)) return true;
+  // 198.51.100.0/24 (TEST-NET-2)
+  if (b0 == 198 && b1 == 51 && b2 == 100) return true;
+  // 203.0.113.0/24 (TEST-NET-3)
+  if (b0 == 203 && b1 == 0 && b2 == 113) return true;
   // 224.0.0.0/4 以降 (マルチキャスト・予約)
   if (b0 >= 224) return true;
   return false;

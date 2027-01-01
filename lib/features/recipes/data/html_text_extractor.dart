@@ -149,25 +149,69 @@ String extractCleanedBodyText(
 }) {
   final buffer = StringBuffer();
   final len = html.length;
-  // 不要なメモリ割り当てを避けるため、必要文字数（maxChars の2倍）を集めた時点で打ち切る
+  // 不要なメモリ割り当てを避けるため、実質非空白文字数が maxChars の2倍に達した時点で打ち切る。
+  // インデントや空行の多い HTML で後半の材料・手順が欠落しないよう、書き込み前に空白を簡易圧縮する。
   final softLimit = maxChars * 2;
+  // 空白や改行のみで構成された極端な HTML に対するメモリ保護上限
+  final hardBufferLimit = maxChars * 8;
+  var nonWhitespaceCount = 0;
+  var lastWasWhitespace = false;
   var i = 0;
   String? skippingTag;
 
+  void writeCompressed(String text) {
+    final textLen = text.length;
+    for (var j = 0; j < textLen; j++) {
+      if (nonWhitespaceCount >= softLimit ||
+          buffer.length >= hardBufferLimit) {
+        return;
+      }
+      final code = text.codeUnitAt(j);
+      final isNewline = code == 0x0A || code == 0x0D;
+      final isSpace =
+          code == 0x20 || code == 0x09 || code == 0x0C || code == 0x0B;
+      if (isNewline) {
+        if (!lastWasWhitespace) {
+          buffer.write('\n');
+          lastWasWhitespace = true;
+        }
+      } else if (isSpace) {
+        if (!lastWasWhitespace) {
+          buffer.write(' ');
+          lastWasWhitespace = true;
+        }
+      } else {
+        buffer.writeCharCode(code);
+        nonWhitespaceCount++;
+        lastWasWhitespace = false;
+      }
+    }
+  }
+
+  void writeSeparator(String separator) {
+    if (buffer.isEmpty || lastWasWhitespace) {
+      return;
+    }
+    buffer.write(separator);
+    lastWasWhitespace = true;
+  }
+
   while (i < len) {
-    if (skippingTag == null && buffer.length >= softLimit) {
+    if (skippingTag == null &&
+        (nonWhitespaceCount >= softLimit ||
+            buffer.length >= hardBufferLimit)) {
       break;
     }
     final lt = html.indexOf('<', i);
     if (lt == -1) {
       if (skippingTag == null) {
-        buffer.write(html.substring(i));
+        writeCompressed(html.substring(i));
       }
       break;
     }
 
     if (skippingTag == null && lt > i) {
-      buffer.write(html.substring(i, lt));
+      writeCompressed(html.substring(i, lt));
     }
 
     // HTML コメント <!-- ... --> をスキップ
@@ -207,7 +251,7 @@ String extractCleanedBodyText(
     if (skippingTag != null) {
       if (isClosing && tagName == skippingTag) {
         skippingTag = null;
-        buffer.write('\n');
+        writeSeparator('\n');
       }
       i = gt + 1;
       continue;
@@ -218,11 +262,11 @@ String extractCleanedBodyText(
       if (!isSelfClosing) {
         skippingTag = tagName;
       }
-      buffer.write('\n');
+      writeSeparator('\n');
     } else if (_blockHtmlTags.contains(tagName)) {
-      buffer.write('\n');
+      writeSeparator('\n');
     } else {
-      buffer.write(' ');
+      writeSeparator(' ');
     }
 
     i = gt + 1;

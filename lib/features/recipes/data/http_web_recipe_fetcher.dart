@@ -328,8 +328,8 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
       return;
     }
 
-    // ヘッダーに charset がない場合は先頭 4KB（ASCII 範囲）から <meta charset> を簡易確認する
-    const metaScanLimit = 4096;
+    // ヘッダーに charset がない場合は先頭 64KB（html_text_extractor と統一）から <meta charset> を確認する
+    const metaScanLimit = 64 * 1024;
     final sampleLen = bytes.length < metaScanLimit
         ? bytes.length
         : metaScanLimit;
@@ -524,6 +524,12 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
     return completer.future;
   }
 
+  /// エラー・サイズ超過・非対応形式のレスポンスボディを待たずに購読キャンセルで破棄する。
+  static void _discardResponseBody(HttpClientResponse response) {
+    final subscription = response.listen((_) {}, onError: (_) {});
+    unawaited(subscription.cancel());
+  }
+
   Future<({Uint8List bytes, String? charset})> _getBytesWithRedirects(
     Uri initialUri, {
     required Duration timeout,
@@ -585,9 +591,8 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
         }
 
         if (response.statusCode < 200 || response.statusCode >= 300) {
-          await response
-              .drain<void>()
-              .timeout(_remainingTimeout(stopwatch, timeout));
+          // エラー応答のボディを全受信（drain）すると帯域消費やタイムアウト待ちを招くため即座に破棄する
+          _discardResponseBody(response);
           if (response.statusCode == 403 || response.statusCode == 429) {
             throw const WebRecipeExtractorFailure(
               'サイト側からアクセスが制限されました。時間をおくか、別の方法で登録してください。',
@@ -611,9 +616,7 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
         if (contentType != null &&
             contentType.isNotEmpty &&
             !isValidContentType(contentType)) {
-          await response
-              .drain<void>()
-              .timeout(_remainingTimeout(stopwatch, timeout));
+          _discardResponseBody(response);
           throw const WebRecipeExtractorFailure(
             '対応していないコンテンツ形式のため取得できませんでした。',
             code: WebRecipeErrorCode.unsupportedContentType,
@@ -621,9 +624,7 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
         }
 
         if (response.contentLength > maxBytes) {
-          await response
-              .drain<void>()
-              .timeout(_remainingTimeout(stopwatch, timeout));
+          _discardResponseBody(response);
           throw const WebRecipeExtractorFailure(
             'ページサイズが大きすぎるため取得できませんでした。',
             code: WebRecipeErrorCode.responseTooLarge,

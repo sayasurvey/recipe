@@ -19,8 +19,8 @@ class JsonLdRecipeResult {
   final String? previewImageUrl;
 }
 
-final RegExp _jsonLdScriptRegex = RegExp(
-  r'''<script\b[^>]*\btype\s*=\s*(?:"application/ld\+json(?:\s*;[^"]*)?"|'application/ld\+json(?:\s*;[^']*)?'|application/ld\+json(?:\s*;[^\s>]*)?)[^>]*>([\s\S]*?)</script>''',
+final RegExp _jsonLdTypeAttrRegex = RegExp(
+  r'''\btype\s*=\s*(?:"application/ld\+json(?:\s*;[^"]*)?"|'application/ld\+json(?:\s*;[^']*)?'|application/ld\+json(?:\s*;[^\s>]*)?)''',
   caseSensitive: false,
 );
 final RegExp _whitespaceRegex = RegExp(r'\s+');
@@ -39,14 +39,61 @@ final RegExp _fullWidthDigitRegex = RegExp(r'[０-９．]');
 final RegExp _brTagRegex = RegExp(r'<br\s*/?>', caseSensitive: false);
 final RegExp _htmlTagRegex = RegExp(r'<[^>]+>');
 
+/// 破損 HTML での正規表現バックトラッキングを避けるため、線形走査で `application/ld+json` スクリプト中身を抽出する。
+Iterable<String> _extractJsonLdScriptContents(String html) sync* {
+  final lowerHtml = html.toLowerCase();
+  final len = lowerHtml.length;
+  var searchFrom = 0;
+
+  while (searchFrom < len) {
+    final scriptStart = lowerHtml.indexOf('<script', searchFrom);
+    if (scriptStart == -1) {
+      break;
+    }
+    // `<scriptfoo` のような別タグを除外
+    final afterNameIndex = scriptStart + 7;
+    if (afterNameIndex < len) {
+      final nextCode = lowerHtml.codeUnitAt(afterNameIndex);
+      final isDelimiter =
+          nextCode == 0x20 ||
+          nextCode == 0x09 ||
+          nextCode == 0x0A ||
+          nextCode == 0x0D ||
+          nextCode == 0x3E ||
+          nextCode == 0x2F;
+      if (!isDelimiter) {
+        searchFrom = afterNameIndex;
+        continue;
+      }
+    }
+    final openEnd = lowerHtml.indexOf('>', afterNameIndex);
+    if (openEnd == -1) {
+      break;
+    }
+    final closeStart = lowerHtml.indexOf('</script', openEnd + 1);
+    if (closeStart == -1) {
+      break;
+    }
+    final closeEnd = lowerHtml.indexOf('>', closeStart + 8);
+    if (closeEnd == -1) {
+      break;
+    }
+    final openTag = html.substring(scriptStart, openEnd + 1);
+    if (_jsonLdTypeAttrRegex.hasMatch(openTag)) {
+      yield html.substring(openEnd + 1, closeStart);
+    }
+    searchFrom = closeEnd + 1;
+  }
+}
+
 /// HTML 内の JSON-LD (`schema.org/Recipe`) を解析して [JsonLdRecipeResult] を返す。
 JsonLdRecipeResult? parseJsonLdRecipeFromHtml(
   String html, {
   required String sourceUrl,
 }) {
-  for (final match in _jsonLdScriptRegex.allMatches(html)) {
-    final rawContent = match.group(1)?.trim();
-    if (rawContent == null || rawContent.isEmpty) {
+  for (final rawBlock in _extractJsonLdScriptContents(html)) {
+    final rawContent = rawBlock.trim();
+    if (rawContent.isEmpty) {
       continue;
     }
     final decoded = tryDecodeJsonWithEntities(rawContent);
@@ -66,6 +113,9 @@ JsonLdRecipeResult? parseJsonLdRecipeFromHtml(
 }
 
 /// JSON 文字列をデコードする。HTML エンティティが混在する場合はデコード後に再試行する。
+///
+/// NOTE: フォールバック経路でのみ HTML エンティティを展開するため、通常 JSON 内の `&quot;` 等は
+/// 元の文字列値として保持される。また、デコード後もフィールド単位の厳格な抽出を行う。
 dynamic tryDecodeJsonWithEntities(String raw) {
   try {
     return jsonDecode(raw);
@@ -202,6 +252,9 @@ List<Ingredient> _parseJsonLdIngredients(dynamic raw) {
 }
 
 /// `"鶏もも肉 300g"` や `"塩・こしょう 少々"` のような1行文字列を材料名と分量に緩やかに分割する。
+///
+/// ヒューリスティック判定のため、[_amountHintRegex] に対象外の単位（例: `振り`, `つまみ`, `cm`, `切れ` 等）は
+/// 分量分割されず材料名全体（`amount: ''`）として保持される。
 ({String name, String amount}) _splitIngredientNameAndAmount(String text) {
   final normalized = text.replaceAll(_whitespaceRegex, ' ').trim();
   // 全角/半角スペースで区切られている場合は末尾トークンを分量候補として扱う

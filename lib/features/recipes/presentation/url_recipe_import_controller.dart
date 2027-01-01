@@ -472,15 +472,19 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
   /// サムネイルの保存に失敗した場合もエラーメッセージを返しつつメモリを解放し、
   /// 画面側で詳細画面からの再設定を案内する。
   Future<String?> completeFormSave(String recipeId) async {
+    final trimmedId = recipeId.trim();
     final candidate = state.candidate;
-    if (candidate == null || candidate.isSaved || state.isSaving) {
+    if (trimmedId.isEmpty ||
+        candidate == null ||
+        candidate.isSaved ||
+        state.isBusy) {
       return null;
     }
     final thumbnail = candidate.thumbnail;
     state = state.copyWith(
       candidate: candidate.copyWith(
         selected: false,
-        savedRecipeId: recipeId,
+        savedRecipeId: trimmedId,
         thumbnail: null,
       ),
       referenceImage: null,
@@ -494,7 +498,7 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
     );
     try {
       await ref.read(recipeImageUpdaterProvider).saveGeneratedThumbnail(
-        recipe: candidate.extracted.recipe.copyWith(id: recipeId),
+        recipe: candidate.extracted.recipe.copyWith(id: trimmedId),
         bytes: thumbnail.bytes,
         mimeType: thumbnail.mimeType,
         prompt: thumbnail.prompt,

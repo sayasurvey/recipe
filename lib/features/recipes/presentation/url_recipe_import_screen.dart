@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
+import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/web_recipe_extractor.dart';
 import 'package:recipe_pocket/features/recipes/presentation/url_recipe_import_controller.dart';
 import 'package:recipe_pocket/features/recipes/presentation/widgets/book_recipe_import_widgets.dart';
@@ -162,274 +163,45 @@ class _UrlRecipeImportScreenState extends ConsumerState<UrlRecipeImportScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
-          Card(
-            margin: EdgeInsets.zero,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '1. レシピのURLを貼り付け',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '対応サイト（一部）: その他のレシピサイトも自動で読み込みます。'
-                    '\n登録時は引用元としてURLがレシピに明記・保存されます。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final site in SupportedRecipeSite.majorSites)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: colorScheme.surfaceContainerHighest,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            site.label,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: _urlController,
-                    builder: (context, value, _) {
-                      return TextField(
-                        controller: _urlController,
-                        enabled: !state.isBusy,
-                        keyboardType: TextInputType.url,
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: (_) => _extractRecipe(),
-                        decoration: InputDecoration(
-                          labelText: 'レシピURL',
-                          hintText: 'https://cookpad.com/...',
-                          prefixIcon: const Icon(Icons.link_rounded),
-                          border: const OutlineInputBorder(),
-                          suffixIcon: value.text.isEmpty
-                              ? IconButton(
-                                  tooltip: '貼り付け',
-                                  onPressed:
-                                      state.isBusy ? null : _pasteFromClipboard,
-                                  icon: const Icon(Icons.content_paste_rounded),
-                                )
-                              : IconButton(
-                                  tooltip: 'クリア',
-                                  onPressed:
-                                      state.isBusy ? null : _urlController.clear,
-                                  icon: const Icon(Icons.close_rounded),
-                                ),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: state.isBusy ? null : _extractRecipe,
-                    icon: state.isExtracting
-                        ? SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: colorScheme.onPrimary,
-                            ),
-                          )
-                        : const Icon(Icons.auto_awesome_rounded),
-                    label: Text(
-                      candidate == null ? 'URLからレシピを読み取る' : 'もう一度読み取る',
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          _UrlInputCard(
+            urlController: _urlController,
+            isBusy: state.isBusy,
+            isExtracting: state.isExtracting,
+            hasCandidate: candidate != null,
+            onPaste: _pasteFromClipboard,
+            onExtract: _extractRecipe,
           ),
           if (state.statusMessage != null) ...[
             const SizedBox(height: 12),
-            Row(
-              children: [
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    state.statusMessage!,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.primary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            _StatusBanner(message: state.statusMessage!),
           ],
           if (state.warningMessage != null) ...[
             const SizedBox(height: 12),
-            Card(
-              color: colorScheme.tertiaryContainer,
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.warning_amber_rounded,
-                      size: 18,
-                      color: colorScheme.onTertiaryContainer,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        state.warningMessage!,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onTertiaryContainer,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            _WarningBanner(message: state.warningMessage!),
           ],
           if (state.errorMessage != null) ...[
             const SizedBox(height: 12),
-            Card(
-              color: colorScheme.errorContainer,
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  state.errorMessage!,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onErrorContainer,
-                  ),
-                ),
-              ),
-            ),
+            _ErrorBanner(message: state.errorMessage!),
           ],
           if (candidate != null) ...[
             const SizedBox(height: 24),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  '抽出結果',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                if (state.detectedSite != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colorScheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      state.detectedSite!.label,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colorScheme.onPrimaryContainer,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colorScheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    state.usedJsonLd ? '構造化データから抽出' : 'AIで抽出',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
+            _ExtractedResultHeader(
+              detectedSite: state.detectedSite,
+              usedJsonLd: state.usedJsonLd,
             ),
             const SizedBox(height: 8),
-            Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'サムネイル画像のAI生成設定',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    RecipeImageStyleSelector(
-                      selectedStyle: state.selectedStyle,
-                      onStyleChanged: controller.setSelectedStyle,
-                      customPromptController: _customPromptController,
-                      enabled: !state.isBusy,
-                      customPromptLabel: '画像生成への追加指示（任意）',
-                      customPromptHint: '例: 白いお皿に盛り付けて自然光で撮影',
-                    ),
-                    if (state.hasReferenceImageSource) ...[
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('サイト・動画の画像を参考にする'),
-                        subtitle: const Text(
-                          'サムネイル生成時のみ元ページの画像を読み込み、統一感のある画像を生成します',
-                        ),
-                        value: state.useSiteImageForThumbnail,
-                        onChanged: state.isBusy
-                            ? null
-                            : controller.setUseSiteImageForThumbnail,
-                      ),
-                    ],
-                    const SizedBox(height: 6),
-                    FilledButton.tonalIcon(
-                      onPressed: state.isBusy || candidate.isSaved
-                          ? null
-                          : _generateThumbnail,
-                      icon: candidate.isGeneratingImage
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.image_outlined),
-                      label: Text(
-                        candidate.thumbnail == null ? 'サムネを生成' : 'サムネを再生成',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            _ThumbnailSettingsCard(
+              selectedStyle: state.selectedStyle,
+              onStyleChanged: controller.setSelectedStyle,
+              customPromptController: _customPromptController,
+              isBusy: state.isBusy,
+              isSaved: candidate.isSaved,
+              isGeneratingImage: candidate.isGeneratingImage,
+              hasThumbnail: candidate.thumbnail != null,
+              hasReferenceImageSource: state.hasReferenceImageSource,
+              useSiteImageForThumbnail: state.useSiteImageForThumbnail,
+              onUseSiteImageChanged: controller.setUseSiteImageForThumbnail,
+              onGenerateThumbnail: _generateThumbnail,
             ),
             const SizedBox(height: 12),
             ExtractedRecipeCard(
@@ -442,6 +214,363 @@ class _UrlRecipeImportScreenState extends ConsumerState<UrlRecipeImportScreen> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _UrlInputCard extends StatelessWidget {
+  const _UrlInputCard({
+    required this.urlController,
+    required this.isBusy,
+    required this.isExtracting,
+    required this.hasCandidate,
+    required this.onPaste,
+    required this.onExtract,
+  });
+
+  final TextEditingController urlController;
+  final bool isBusy;
+  final bool isExtracting;
+  final bool hasCandidate;
+  final VoidCallback onPaste;
+  final VoidCallback onExtract;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '1. レシピのURLを貼り付け',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '対応サイト（一部）: その他のレシピサイトも自動で読み込みます。'
+              '\n登録時は引用元としてURLがレシピに明記・保存されます。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final site in SupportedRecipeSite.majorSites)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      site.label,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: urlController,
+              builder: (context, value, _) {
+                return TextField(
+                  controller: urlController,
+                  enabled: !isBusy,
+                  keyboardType: TextInputType.url,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => onExtract(),
+                  decoration: InputDecoration(
+                    labelText: 'レシピURL',
+                    hintText: 'https://cookpad.com/...',
+                    prefixIcon: const Icon(Icons.link_rounded),
+                    border: const OutlineInputBorder(),
+                    suffixIcon: value.text.isEmpty
+                        ? IconButton(
+                            tooltip: '貼り付け',
+                            onPressed: isBusy ? null : onPaste,
+                            icon: const Icon(Icons.content_paste_rounded),
+                          )
+                        : IconButton(
+                            tooltip: 'クリア',
+                            onPressed: isBusy ? null : urlController.clear,
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: isBusy ? null : onExtract,
+              icon: isExtracting
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colorScheme.onPrimary,
+                      ),
+                    )
+                  : const Icon(Icons.auto_awesome_rounded),
+              label: Text(
+                hasCandidate ? 'もう一度読み取る' : 'URLからレシピを読み取る',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StatusBanner extends StatelessWidget {
+  const _StatusBanner({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        const SizedBox(
+          width: 16,
+          height: 16,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            message,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.primary,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _WarningBanner extends StatelessWidget {
+  const _WarningBanner({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Card(
+      color: colorScheme.tertiaryContainer,
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.warning_amber_rounded,
+              size: 18,
+              color: colorScheme.onTertiaryContainer,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                message,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onTertiaryContainer,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ErrorBanner extends StatelessWidget {
+  const _ErrorBanner({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Card(
+      color: colorScheme.errorContainer,
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          message,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: colorScheme.onErrorContainer,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ExtractedResultHeader extends StatelessWidget {
+  const _ExtractedResultHeader({
+    required this.detectedSite,
+    required this.usedJsonLd,
+  });
+
+  final SupportedRecipeSite? detectedSite;
+  final bool usedJsonLd;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          '抽出結果',
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        if (detectedSite != null)
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 8,
+              vertical: 3,
+            ),
+            decoration: BoxDecoration(
+              color: colorScheme.primaryContainer,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              detectedSite!.label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colorScheme.onPrimaryContainer,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 8,
+            vertical: 3,
+          ),
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            usedJsonLd ? '構造化データから抽出' : 'AIで抽出',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ThumbnailSettingsCard extends StatelessWidget {
+  const _ThumbnailSettingsCard({
+    required this.selectedStyle,
+    required this.onStyleChanged,
+    required this.customPromptController,
+    required this.isBusy,
+    required this.isSaved,
+    required this.isGeneratingImage,
+    required this.hasThumbnail,
+    required this.hasReferenceImageSource,
+    required this.useSiteImageForThumbnail,
+    required this.onUseSiteImageChanged,
+    required this.onGenerateThumbnail,
+  });
+
+  final RecipeImageStyle selectedStyle;
+  final ValueChanged<RecipeImageStyle> onStyleChanged;
+  final TextEditingController customPromptController;
+  final bool isBusy;
+  final bool isSaved;
+  final bool isGeneratingImage;
+  final bool hasThumbnail;
+  final bool hasReferenceImageSource;
+  final bool useSiteImageForThumbnail;
+  final ValueChanged<bool> onUseSiteImageChanged;
+  final VoidCallback onGenerateThumbnail;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'サムネイル画像のAI生成設定',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            RecipeImageStyleSelector(
+              selectedStyle: selectedStyle,
+              onStyleChanged: onStyleChanged,
+              customPromptController: customPromptController,
+              enabled: !isBusy,
+              customPromptLabel: '画像生成への追加指示（任意）',
+              customPromptHint: '例: 白いお皿に盛り付けて自然光で撮影',
+            ),
+            if (hasReferenceImageSource) ...[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('サイト・動画の画像を参考にする'),
+                subtitle: const Text(
+                  'サムネイル生成時のみ元ページの画像を読み込み、統一感のある画像を生成します',
+                ),
+                value: useSiteImageForThumbnail,
+                onChanged: isBusy ? null : onUseSiteImageChanged,
+              ),
+            ],
+            const SizedBox(height: 6),
+            FilledButton.tonalIcon(
+              onPressed: isBusy || isSaved ? null : onGenerateThumbnail,
+              icon: isGeneratingImage
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.image_outlined),
+              label: Text(hasThumbnail ? 'サムネを再生成' : 'サムネを生成'),
+            ),
+          ],
+        ),
       ),
     );
   }

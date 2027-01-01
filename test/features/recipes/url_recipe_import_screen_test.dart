@@ -1128,6 +1128,69 @@ void main() {
     );
     expect(find.text('完了レシピ'), findsOneWidget);
   });
+
+  testWidgets('サムネイル再生成時は取得済み参照画像キャッシュを再利用する', (tester) async {
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://cookpad.com/jp/recipes/777',
+        site: SupportedRecipeSite.cookpad,
+        previewImageUrl: 'https://example.com/recipe.png',
+        structuredRecipe: Recipe(
+          id: '',
+          title: 'キャッシュ検証レシピ',
+          sourceType: RecipeSourceType.web,
+          sourceUrl: 'https://cookpad.com/jp/recipes/777',
+          servings: 2,
+          ingredients: [Ingredient(id: 'ing_1', name: '塩', amount: '少々')],
+          steps: [RecipeStep(order: 1, instruction: '混ぜる')],
+        ),
+      ),
+      referenceImage: RecipePhotoInput(
+        bytes: _tinyPngBytes,
+        mimeType: 'image/png',
+      ),
+    );
+    final aiService = _FakeRecipeAiService();
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: aiService,
+        repository: _FakeRecipeRepository(),
+        storage: _FakeRecipeImageStorage(),
+        tracker: _FakeAiUsageTracker(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://cookpad.com/jp/recipes/777',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    final generateBtn = find.text('サムネを生成').first;
+    await tester.scrollUntilVisible(
+      generateBtn,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(generateBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(generateBtn);
+    await tester.pumpAndSettle();
+    expect(fetcher.referenceImageFetchCount, 1);
+    expect(aiService.lastReferencePhotoCount, 1);
+
+    final regenerateBtn = find.text('サムネを再生成').first;
+    await tester.ensureVisible(regenerateBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(regenerateBtn);
+    await tester.pumpAndSettle();
+    expect(fetcher.referenceImageFetchCount, 1);
+    expect(aiService.lastReferencePhotoCount, 1);
+  });
 }
 
 class _CompleterWebRecipeFetcher implements WebRecipeFetcher {

@@ -366,7 +366,7 @@ void main() {
           ),
         ),
       );
-      expect(response.drained, isTrue);
+      expect(response.drained, isFalse);
     });
 
     test('Content-Length 超過時はストリームを読まず response_too_large を投げる', () async {
@@ -388,7 +388,7 @@ void main() {
           ),
         ),
       );
-      expect(response.drained, isTrue);
+      expect(response.drained, isFalse);
     });
 
     test('チャンク受信中に上限超過した場合も response_too_large を投げる', () async {
@@ -935,6 +935,93 @@ void main() {
         ),
       );
     });
+
+    test('エラー・非対応形式・サイズ超過応答では drain を待たずに即座に失敗する', () async {
+      for (final scenario in [
+        (
+          statusCode: 404,
+          contentType: 'text/html',
+          contentLength: 10,
+          expectedCode: WebRecipeErrorCode.notFound,
+        ),
+        (
+          statusCode: 200,
+          contentType: 'video/mp4',
+          contentLength: 10,
+          expectedCode: WebRecipeErrorCode.unsupportedContentType,
+        ),
+        (
+          statusCode: 200,
+          contentType: 'text/html',
+          contentLength: AiConfig.maxWebHtmlBytes + 1,
+          expectedCode: WebRecipeErrorCode.responseTooLarge,
+        ),
+      ]) {
+        final controller = StreamController<List<int>>();
+        addTearDown(controller.close);
+        final client = _FakeHttpClient((uri) async {
+          return _SlowHttpClientResponse(
+            statusCode: scenario.statusCode,
+            contentType: scenario.contentType,
+            contentLength: scenario.contentLength,
+            stream: controller.stream,
+          );
+        });
+        final fetcher = _createFetcher(
+          client,
+          fetchTimeout: const Duration(seconds: 5),
+        );
+        await expectLater(
+          fetcher
+              .fetchRecipePage('https://example.com/recipe')
+              .timeout(const Duration(milliseconds: 500)),
+          throwsA(
+            isA<WebRecipeExtractorFailure>().having(
+              (e) => e.code,
+              'code',
+              scenario.expectedCode,
+            ),
+          ),
+        );
+      }
+    });
+
+    test('application/xhtml+xml・大文字 charset=UTF-8 を受理し、4KB以降の非UTF-8 meta charset を拒否する', () async {
+      final validClient = _FakeHttpClient((uri) async {
+        return _FakeHttpClientResponse(
+          statusCode: 200,
+          contentType: 'application/xhtml+xml; charset=UTF-8',
+          bodyBytes: utf8.encode('<html><body><p>美味しいカレー</p></body></html>'),
+        );
+      });
+      final validFetcher = _createFetcher(validClient);
+      final validResult = await validFetcher.fetchRecipePage(
+        'https://example.com/xhtml',
+      );
+      expect(validResult.cleanedText, contains('美味しいカレー'));
+
+      final lateMetaHtml =
+          '<html><head><!-- ${'x' * 5000} -->'
+          '<meta charset="shift_jis"></head><body>hello</body></html>';
+      final invalidClient = _FakeHttpClient((uri) async {
+        return _FakeHttpClientResponse(
+          statusCode: 200,
+          contentType: 'text/html',
+          bodyBytes: latin1.encode(lateMetaHtml),
+        );
+      });
+      final invalidFetcher = _createFetcher(invalidClient);
+      await expectLater(
+        invalidFetcher.fetchRecipePage('https://example.com/sjis-late'),
+        throwsA(
+          isA<WebRecipeExtractorFailure>().having(
+            (e) => e.code,
+            'code',
+            WebRecipeErrorCode.unsupportedCharset,
+          ),
+        ),
+      );
+    });
   });
 }
 
@@ -944,6 +1031,7 @@ class _SlowHttpClientResponse extends Stream<List<int>>
     required this.statusCode,
     required String contentType,
     required this.stream,
+    this.contentLength = -1,
   }) : headers = _FakeHttpHeaders() {
     headers.contentType = ContentType.parse(contentType);
   }
@@ -957,7 +1045,7 @@ class _SlowHttpClientResponse extends Stream<List<int>>
   final Stream<List<int>> stream;
 
   @override
-  int get contentLength => -1;
+  final int contentLength;
 
   @override
   bool get isRedirect => false;

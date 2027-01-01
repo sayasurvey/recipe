@@ -183,6 +183,18 @@ void main() {
         SupportedRecipeSite.lemon8,
       );
       expect(
+        detectRecipeSite(
+          Uri.parse('https://lemon8-app.com/utosh/7267100127142216197'),
+        ),
+        SupportedRecipeSite.lemon8,
+      );
+      expect(
+        detectRecipeSite(
+          Uri.parse('https://not-lemon8-app.com/utosh/7267100127142216197'),
+        ),
+        SupportedRecipeSite.other,
+      );
+      expect(
         detectRecipeSite(Uri.parse('https://example.com/recipe')),
         SupportedRecipeSite.other,
       );
@@ -449,7 +461,7 @@ void main() {
       expect(shortInfo.thumbnailUrl, 'https://img.example.com/salad.webp');
     });
 
-    test('__remixContext が無い場合は本文と汎用でない description へフォールバックする', () {
+    test('__remixContext が無く汎用 og:description かつ本文が空の場合は bodyText が null', () {
       const html = '''
       <html>
         <head>
@@ -462,6 +474,167 @@ void main() {
       final info = extractLemon8PageInfo(html);
       expect(info.title, '卵焼き');
       expect(info.bodyText, isNull);
+      expect(info.metaDescription, isNull);
+      expect(info.isStructuredBody, isFalse);
+    });
+
+    test('__remixContext が無く汎用でない og:description がある場合はフォールバックする', () {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:title" content="Lemon8 · 卵焼き · @cook">
+          <meta property="og:description" content="卵3個と白だしで作るふわふわ卵焼き">
+        </head>
+        <body></body>
+      </html>
+      ''';
+      final info = extractLemon8PageInfo(html);
+      expect(info.title, '卵焼き');
+      expect(info.bodyText, '卵3個と白だしで作るふわふわ卵焼き');
+      expect(info.metaDescription, '卵3個と白だしで作るふわふわ卵焼き');
+      expect(info.isStructuredBody, isFalse);
+    });
+
+    test('__remixContext が無く HTML 本文がある場合は本文へフォールバックする', () {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:title" content="Lemon8 · 味噌汁 · @cook">
+        </head>
+        <body><p>豆腐とわかめの味噌汁の作り方</p></body>
+      </html>
+      ''';
+      final info = extractLemon8PageInfo(html);
+      expect(info.bodyText, contains('豆腐とわかめの味噌汁の作り方'));
+      expect(info.isStructuredBody, isFalse);
+    });
+
+    test('生 JSON 内の % 文字で失敗せず、記事 ID 指定時は該当エントリを優先する', () {
+      const html = '''
+      <html>
+        <head></head>
+        <body>
+          <script type="application/json" data-ttark='__remixContext'>
+          {"state":{"loaderData":{"r":{
+            "\$ArticleDetail+111111":{"title":"別記事","content":"<p>関係ない本文</p>"},
+            "\$ArticleDetail+222222":{"title":"10%オフの節約パスタ","content":"<p>塩分1%のお湯で茹でる</p>"}
+          }}}}
+          </script>
+        </body>
+      </html>
+      ''';
+      final info = extractLemon8PageInfo(html, articleId: '222222');
+      expect(info.title, '10%オフの節約パスタ');
+      expect(info.bodyText, contains('塩分1%のお湯で茹でる'));
+      expect(info.isStructuredBody, isTrue);
+
+      const unquotedAttrHtml = '''
+      <html>
+        <body>
+          <script data-ttark=__remixContext>
+          {"state":{"loaderData":{"r":{"\$ArticleDetail+333333":{"title":"クォート無し","content":"<p>材料A</p>"}}}}}
+          </script>
+        </body>
+      </html>
+      ''';
+      final unquotedInfo = extractLemon8PageInfo(unquotedAttrHtml);
+      expect(unquotedInfo.title, 'クォート無し');
+      expect(unquotedInfo.bodyText, contains('材料A'));
+    });
+
+    test('破損・異常系 __remixContext でも例外を投げず安全にフォールバックする', () {
+      const invalidCases = [
+        // 不正な % エスケープ
+        '<script data-ttark="__remixContext">%E0%A4%A</script>',
+        // 不正な JSON
+        '<script data-ttark="__remixContext">{invalid json}</script>',
+        // 空スクリプト
+        '<script data-ttark="__remixContext">   </script>',
+        // state の型不一致
+        '<script data-ttark="__remixContext">{"state":[]}</script>',
+        // loaderData の型不一致
+        '<script data-ttark="__remixContext">{"state":{"loaderData":"bad"}}</script>',
+        // $ArticleDetail+ キーなし
+        '<script data-ttark="__remixContext">{"state":{"loaderData":{"r":{"other":{}}}}}</script>',
+      ];
+      for (final script in invalidCases) {
+        final html =
+            '<html><head><meta property="og:title" content="Lemon8 · 代替 · @u"></head><body>$script</body></html>';
+        final info = extractLemon8PageInfo(html);
+        expect(info.title, '代替');
+      }
+    });
+
+    test('articleDetail の本文が空なら HTML 内の UI ノイズを拾わず meta description のみ使う', () {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:description" content="Lemon8で投稿全体を表示">
+        </head>
+        <body>
+          <script data-ttark="__remixContext">
+          {"state":{"loaderData":{"r":{"\$ArticleDetail+1":{"title":"画像のみ投稿","content":"","shortContent":""}}}}}
+          </script>
+          <div>アプリを開く</div>
+          <div>フォロー</div>
+        </body>
+      </html>
+      ''';
+      final info = extractLemon8PageInfo(html);
+      expect(info.title, '画像のみ投稿');
+      expect(info.bodyText, isNull);
+    });
+
+    test('危険な largeImage.url を拒否し、og:image へフォールバックする', () {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:image" content="https://img.example.com/safe.webp">
+        </head>
+        <body>
+          <script data-ttark="__remixContext">
+          {"state":{"loaderData":{"r":{"\$ArticleDetail+1":{"title":"安全確認","content":"<p>本文</p>","largeImage":{"url":"http://example.com/insecure.webp"}}}}}}
+          </script>
+        </body>
+      </html>
+      ''';
+      expect(
+        extractLemon8PageInfo(html).thumbnailUrl,
+        'https://img.example.com/safe.webp',
+      );
+
+      const privateIpHtml = '''
+      <html>
+        <body>
+          <script data-ttark="__remixContext">
+          {"state":{"loaderData":{"r":{"\$ArticleDetail+1":{"title":"安全確認","content":"<p>本文</p>","largeImage":{"url":"https://127.0.0.1/secret.webp"}}}}}}
+          </script>
+        </body>
+      </html>
+      ''';
+      expect(extractLemon8PageInfo(privateIpHtml).thumbnailUrl, isNull);
+    });
+
+    test('title/author と全体文字数が上限で切り詰められる', () {
+      final longTitle = 'あ' * 500;
+      final longAuthor = 'い' * 500;
+      final longBody = 'う' * (AiConfig.maxWebContentChars + 500);
+      final info = Lemon8PageInfo(
+        title: longTitle,
+        author: longAuthor,
+        bodyText: longBody,
+      );
+      final text = info.toExtractionText();
+      expect(text.length, lessThanOrEqualTo(AiConfig.maxWebContentChars));
+      expect(
+        text,
+        contains('投稿タイトル: ${'あ' * Lemon8PageInfo.maxSingleLineFieldChars}'),
+      );
+      expect(
+        text,
+        isNot(contains('あ' * (Lemon8PageInfo.maxSingleLineFieldChars + 1))),
+      );
+      expect(text, contains('本文:'));
     });
   });
 

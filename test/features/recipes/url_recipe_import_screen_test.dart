@@ -450,6 +450,49 @@ void main() {
     expect(find.text('YouTubeの絶品パスタ'), findsOneWidget);
   });
 
+  testWidgets('Lemon8 URL は AI 抽出経由でレシピを取得できる', (tester) async {
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://s.lemon8-app.com/al/GghQkNkpFZR',
+        site: SupportedRecipeSite.lemon8,
+        cleanedText: '投稿タイトル: 冷やし担々麺\n本文:\n中華麺 2玉',
+        pageTitle: '冷やし担々麺',
+      ),
+    );
+    final ai = _FakeRecipeAiService();
+    final repo = _FakeRecipeRepository();
+    final storage = _FakeRecipeImageStorage();
+    final tracker = _FakeAiUsageTracker();
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: ai,
+        repository: repo,
+        storage: storage,
+        tracker: tracker,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://s.lemon8-app.com/al/GghQkNkpFZR',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(ai.webExtractCallCount, 1);
+    expect(tracker.extractCount, 1);
+    await tester.scrollUntilVisible(
+      find.text('AIで抽出'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('AIで抽出'), findsOneWidget);
+  });
+
   testWidgets('無効なURL入力時はエラーを表示し、クリアボタンで入力を消去できる', (tester) async {
     final fetcher = _FakeWebRecipeFetcher(
       result: const FetchedWebRecipeData(

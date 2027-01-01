@@ -22,10 +22,10 @@ class YouTubePageInfo {
     final buffer = StringBuffer();
     if (title != null) {
       // ラベル偽装を防ぐため、単一行フィールド内の改行は空白に正規化する
-      buffer.writeln('動画タイトル: ${_collapseLineBreaks(title!)}');
+      buffer.writeln('動画タイトル: ${collapseLineBreaks(title!)}');
     }
     if (author != null) {
-      buffer.writeln('チャンネル: ${_collapseLineBreaks(author!)}');
+      buffer.writeln('チャンネル: ${collapseLineBreaks(author!)}');
     }
     if (description != null) {
       buffer
@@ -37,10 +37,6 @@ class YouTubePageInfo {
       AiConfig.maxWebContentChars,
     );
   }
-}
-
-String _collapseLineBreaks(String value) {
-  return value.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
 }
 
 YouTubePageInfo extractYouTubePageInfo(String html, {String? videoId}) {

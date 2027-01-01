@@ -41,6 +41,9 @@ class RecipePocketApp extends ConsumerWidget {
       title: 'Recipe Pocket',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
+      locale: const Locale('ja', 'JP'),
+      supportedLocales: const [Locale('ja', 'JP')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       scrollBehavior: const NoStretchScrollBehavior(),
       routerConfig: router,
     );

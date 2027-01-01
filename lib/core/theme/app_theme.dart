@@ -7,7 +7,18 @@ class AppTheme {
   /// レシピアプリらしい温かみのあるテラコッタオレンジをシードカラーに採用。
   static const Color seedColor = Color(0xFFD8603C);
 
-  static ThemeData get lightTheme {
+  /// 漢字が中華フォントで描画されるのを防ぐための日本語フォントフォールバック。
+  static const List<String> japaneseFontFallbacks = [
+    'Hiragino Sans',
+    'Hiragino Kaku Gothic ProN',
+    'Noto Sans CJK JP',
+    'Noto Sans JP',
+  ];
+
+  /// ビルドごとの再生成を避けるため、生成済みインスタンスを保持する。
+  static final ThemeData lightTheme = _buildLightTheme();
+
+  static ThemeData _buildLightTheme() {
     final colorScheme = ColorScheme.fromSeed(
       seedColor: seedColor,
       brightness: Brightness.light,
@@ -16,6 +27,7 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       colorScheme: colorScheme,
+      fontFamilyFallback: japaneseFontFallbacks,
       scaffoldBackgroundColor: const Color(0xFFFFFBF8),
       appBarTheme: AppBarTheme(
         centerTitle: false,

@@ -46,6 +46,7 @@ enum SupportedRecipeSite {
   delishKitchen('delish_kitchen', 'DELISH KITCHEN'),
   nadia('nadia', 'レシピサイトNadia'),
   youtube('youtube', 'YouTube'),
+  lemon8('lemon8', 'Lemon8'),
   other('other', 'Webサイト');
 
   const SupportedRecipeSite(this.id, this.label);
@@ -61,6 +62,7 @@ enum SupportedRecipeSite {
     SupportedRecipeSite.delishKitchen,
     SupportedRecipeSite.nadia,
     SupportedRecipeSite.youtube,
+    SupportedRecipeSite.lemon8,
   ];
 }
 
@@ -404,6 +406,9 @@ SupportedRecipeSite detectRecipeSite(Uri uri) {
       host == 'youtube.com' ||
       host.endsWith('.youtube.com')) {
     return SupportedRecipeSite.youtube;
+  }
+  if (host == 'lemon8-app.com' || host.endsWith('.lemon8-app.com')) {
+    return SupportedRecipeSite.lemon8;
   }
   return SupportedRecipeSite.other;
 }

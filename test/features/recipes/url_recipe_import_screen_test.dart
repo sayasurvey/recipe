@@ -310,6 +310,7 @@ void main() {
     expect(find.text('DELISH KITCHEN'), findsOneWidget);
     expect(find.text('レシピサイトNadia'), findsOneWidget);
     expect(find.text('YouTube'), findsOneWidget);
+    expect(find.text('Lemon8'), findsOneWidget);
   });
 
   testWidgets('JSON-LD から抽出してサムネ生成後に登録できる', (tester) async {
@@ -362,11 +363,16 @@ void main() {
     expect(ai.webExtractCallCount, 0);
     expect(tracker.extractCount, 0);
     await tester.scrollUntilVisible(
-      find.text('簡単肉じゃが'),
+      find.text('構造化データから抽出'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('構造化データから抽出'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('簡単肉じゃが'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('簡単肉じゃが'), findsOneWidget);
     expect(find.text('引用元'), findsOneWidget);
     expect(

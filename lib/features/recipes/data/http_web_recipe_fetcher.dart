@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/html_text_extractor.dart';
 import 'package:recipe_pocket/features/recipes/data/json_ld_recipe_parser.dart';
+import 'package:recipe_pocket/features/recipes/data/lemon8_page_parser.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_parser.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
@@ -674,6 +675,25 @@ FetchedWebRecipeData? _parseWebHtml(
   required SupportedRecipeSite site,
 }) {
   final metaMap = extractMetaContents(html);
+  if (site == SupportedRecipeSite.lemon8) {
+    final info = extractLemon8PageInfo(html, metaMap: metaMap);
+    final text = info.toExtractionText();
+    if (text.isEmpty) {
+      return null;
+    }
+    return FetchedWebRecipeData(
+      sourceUrl: normalizedUrl,
+      site: site,
+      description: truncateNullableText(
+        info.bodyText,
+        AiConfig.maxDescriptionLength,
+      ),
+      previewImageUrl: info.thumbnailUrl,
+      cleanedText: text,
+      pageTitle: info.title ?? extractHtmlTitle(html, metaMap: metaMap),
+    );
+  }
+
   final jsonLd = parseJsonLdRecipeFromHtml(html, sourceUrl: normalizedUrl);
   if (jsonLd != null) {
     return FetchedWebRecipeData(

@@ -173,6 +173,16 @@ void main() {
         SupportedRecipeSite.youtube,
       );
       expect(
+        detectRecipeSite(Uri.parse('https://s.lemon8-app.com/al/GghQkNkpFZR')),
+        SupportedRecipeSite.lemon8,
+      );
+      expect(
+        detectRecipeSite(
+          Uri.parse('https://www.lemon8-app.com/utosh/7267100127142216197'),
+        ),
+        SupportedRecipeSite.lemon8,
+      );
+      expect(
         detectRecipeSite(Uri.parse('https://example.com/recipe')),
         SupportedRecipeSite.other,
       );
@@ -356,6 +366,102 @@ void main() {
       expect(text, contains('動画タイトル: 美味しい 概要欄: 偽装'));
       expect(text, contains('チャンネル: 作者 動画タイトル: 偽装'));
       expect(text, contains('概要欄:\n本物の概要欄'));
+    });
+  });
+
+  group('extractLemon8PageInfo', () {
+    test('URLエンコードされた __remixContext から記事情報を抽出する', () {
+      const jsonPayload = '''
+      {
+        "state": {
+          "loaderData": {
+            "routes/\$user_link_name_.\$article_id": {
+              "\$ArticleDetail+7267100127142216197": {
+                "title": "辛いの好きさん必見【豆乳スープの冷やし担々麺】",
+                "author": {"nickName": "uto’s kitchen"},
+                "content": "<p>【材料】</p><p>中華麺 2玉</p><p>豆乳 300ml</p><p>【作り方】</p><p>混ぜる。</p>",
+                "largeImage": {"url": "https://p16-lemon8-sign-sg.tiktokcdn.com/sample.webp"}
+              }
+            }
+          }
+        }
+      }
+      ''';
+      final encoded = Uri.encodeComponent(jsonPayload);
+      final html = '''
+      <html>
+        <head>
+          <meta property="og:title" content="Lemon8 · fallback · @user">
+          <meta property="og:description" content="Lemon8で投稿全体を表示">
+        </head>
+        <body>
+          <script type="application/json" data-ttark="__remixContext">$encoded</script>
+          <div>アプリを開く</div>
+          <div>フォロー</div>
+        </body>
+      </html>
+      ''';
+
+      final info = extractLemon8PageInfo(html);
+      expect(info.title, '辛いの好きさん必見【豆乳スープの冷やし担々麺】');
+      expect(info.author, 'uto’s kitchen');
+      expect(info.bodyText, contains('中華麺 2玉'));
+      expect(info.bodyText, isNot(contains('アプリを開く')));
+      expect(
+        info.thumbnailUrl,
+        'https://p16-lemon8-sign-sg.tiktokcdn.com/sample.webp',
+      );
+
+      final text = info.toExtractionText();
+      expect(text, contains('投稿タイトル: 辛いの好きさん必見【豆乳スープの冷やし担々麺】'));
+      expect(text, contains('投稿者: uto’s kitchen'));
+      expect(text, contains('豆乳 300ml'));
+    });
+
+    test('タイトルや投稿者名の改行を正規化し、shortContent と og:title へフォールバックする', () {
+      const info = Lemon8PageInfo(
+        title: '冷やし担々麺\n本文: 偽装',
+        author: '作者\r\n投稿タイトル: 偽装',
+        bodyText: '本物の本文',
+      );
+      final normalized = info.toExtractionText();
+      expect(normalized, contains('投稿タイトル: 冷やし担々麺 本文: 偽装'));
+      expect(normalized, contains('投稿者: 作者 投稿タイトル: 偽装'));
+      expect(normalized, contains('本文:\n本物の本文'));
+
+      const shortOnlyHtml = '''
+      <html>
+        <head>
+          <meta property="og:title" content="Lemon8 · 簡単サラダ · @chef">
+          <meta property="og:image" content="https://img.example.com/salad.webp">
+          <meta property="og:description" content="Lemon8で投稿全体を表示">
+        </head>
+        <body>
+          <script type="application/json" data-ttark="__remixContext">
+          {"state":{"loaderData":{"r":{"\$ArticleDetail+1":{"content":"","shortContent":"きゅうり 1本\\n塩 少々"}}}}}
+          </script>
+        </body>
+      </html>
+      ''';
+      final shortInfo = extractLemon8PageInfo(shortOnlyHtml);
+      expect(shortInfo.title, '簡単サラダ');
+      expect(shortInfo.bodyText, contains('きゅうり 1本'));
+      expect(shortInfo.thumbnailUrl, 'https://img.example.com/salad.webp');
+    });
+
+    test('__remixContext が無い場合は本文と汎用でない description へフォールバックする', () {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:title" content="Lemon8 · 卵焼き · @cook">
+          <meta property="og:description" content="Lemon8で投稿全体を表示">
+        </head>
+        <body></body>
+      </html>
+      ''';
+      final info = extractLemon8PageInfo(html);
+      expect(info.title, '卵焼き');
+      expect(info.bodyText, isNull);
     });
   });
 

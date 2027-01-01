@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
-import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
@@ -64,15 +63,9 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
         return;
       }
 
-      final imagePath = recipe.imageStoragePath;
-      if (imagePath != null && imagePath.isNotEmpty) {
-        final uid = ref.read(authStateChangesProvider).value?.uid;
-        if (uid != null && uid.isNotEmpty) {
-          await ref
-              .read(recipeImageStorageProvider)
-              .deleteByPath(imagePath, ownerUid: uid);
-        }
-      }
+      await ref
+          .read(recipeImageUpdaterProvider)
+          .deleteRecipeImageIfPresent(recipe);
       if (!mounted) {
         return;
       }
@@ -497,6 +490,7 @@ class _RecipeDetailBody extends StatelessWidget {
       ),
     );
   }
+
   Widget _buildPlaceholderContent(ColorScheme colorScheme) {
     return Container(
       color: colorScheme.primaryContainer.withValues(alpha: 0.55),
@@ -552,11 +546,7 @@ class _RatingChip extends StatelessWidget {
         color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
         borderRadius: BorderRadius.circular(999),
       ),
-      child: RecipeRatingStars(
-        rating: rating,
-        size: 16,
-        showEmptyStars: true,
-      ),
+      child: RecipeRatingStars(rating: rating, size: 16, showEmptyStars: true),
     );
   }
 }

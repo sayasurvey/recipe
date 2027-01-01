@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -98,10 +100,29 @@ class RecipeImageUpdater {
 
     final oldPath = recipe.imageStoragePath;
     if (oldPath != null && oldPath.isNotEmpty && oldPath != uploaded.storagePath) {
-      await storage.deleteByPath(oldPath, ownerUid: uid);
+      // 旧画像削除は致命的ではないため保存完了レスポンスをブロックしない
+      unawaited(storage.deleteByPath(oldPath, ownerUid: uid));
     }
 
     return uploaded;
+  }
+
+  /// 現在の認証済みユーザー UID を共通経路で取得する。
+  Future<String?> resolveUid() => resolveCurrentUid(_ref);
+
+  /// 対象レシピに Storage 画像が紐付いていれば安全に削除する。
+  Future<void> deleteRecipeImageIfPresent(Recipe recipe) async {
+    final imagePath = recipe.imageStoragePath;
+    if (imagePath == null || imagePath.isEmpty) {
+      return;
+    }
+    final uid = await resolveCurrentUid(_ref);
+    if (uid == null || uid.isEmpty) {
+      return;
+    }
+    await _ref
+        .read(recipeImageStorageProvider)
+        .deleteByPath(imagePath, ownerUid: uid);
   }
 
   /// 新規レシピと生成済みサムネイル（任意）をまとめて登録する。

@@ -62,15 +62,18 @@ class BookImportSaveResult {
     required this.createdIds,
     required this.imageUploadFailedCount,
     this.failedCount = 0,
+    this.unprocessedCount = 0,
     this.errorMessage,
   });
 
   final List<String> createdIds;
   final int imageUploadFailedCount;
   final int failedCount;
+  final int unprocessedCount;
   final String? errorMessage;
 
-  bool get hadError => errorMessage != null || failedCount > 0;
+  bool get hadError =>
+      errorMessage != null || failedCount > 0 || unprocessedCount > 0;
 }
 
 /// 制限付き並列数で [items] を処理する汎用ワーカープールヘルパー。
@@ -238,24 +241,30 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       }
       final compressor = ref.read(recipeImageCompressorProvider);
       final targetFiles = files.take(remaining).toList(growable: false);
-      final added = <RecipePhotoInput>[];
-      // 低スペック端末での一時的なメモリスパイクを抑えるため、並列数を制限して読み込み・圧縮する
-      await runWithConcurrencyLimit<XFile>(
-        items: targetFiles,
+      final indexedResults = List<RecipePhotoInput?>.filled(
+        targetFiles.length,
+        null,
+      );
+      // 低スペック端末での一時的なメモリスパイクを抑えつつ、選択順序を維持して読み込み・圧縮する
+      await runWithConcurrencyLimit<int>(
+        items: [for (var i = 0; i < targetFiles.length; i++) i],
         concurrencyLimit: 2,
         shouldContinue: () => ref.mounted,
-        task: (file) async {
+        task: (idx) async {
           final photo = await readPickedPhoto(
-            file,
+            targetFiles[idx],
             compressor: compressor,
             maxDimension: AiConfig.ocrImageMaxDimension,
           );
-          added.add(photo);
+          indexedResults[idx] = photo;
         },
       );
       if (!ref.mounted) {
         return;
       }
+      final added = indexedResults.whereType<RecipePhotoInput>().toList(
+        growable: false,
+      );
       state = state.copyWith(
         photos: [...state.photos, ...added],
         errorMessage: null,
@@ -345,6 +354,13 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
         mimeType: thumbnail.mimeType,
         prompt: thumbnail.prompt,
       );
+      // アップロード完了後はメモリ滞留を抑えるため保持中のバイト列を解放する
+      if (ref.mounted) {
+        _updateCandidate(
+          index,
+          (current) => current.copyWith(thumbnail: null),
+        );
+      }
       return null;
     } on RecipeFailure catch (e) {
       return e.message;
@@ -643,6 +659,11 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
           }
           if (ref.mounted) {
             markCandidateSaved(index, result.recipeId);
+            // 保存完了後のサムネイルバイト列はメモリ解放する
+            _updateCandidate(
+              index,
+              (current) => current.copyWith(thumbnail: null),
+            );
           }
         } on RecipeFailure catch (e) {
           failedCount++;
@@ -668,6 +689,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       return null;
     }
 
+    final unprocessedCount = total - createdIds.length;
     final displayErrorMessage = failedCount > 1 && firstErrorMessage != null
         ? '$firstErrorMessage（失敗: $failedCount件）'
         : firstErrorMessage;
@@ -681,6 +703,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       createdIds: createdIds,
       imageUploadFailedCount: imageUploadFailedCount,
       failedCount: failedCount,
+      unprocessedCount: unprocessedCount,
       errorMessage: displayErrorMessage,
     );
   }
@@ -701,7 +724,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     final usage = ref.read(currentAppUserProvider).value?.monthlyAiUsage;
     if (usage != null &&
         usage.extractCount >= AiConfig.monthlyExtractSoftLimit) {
-      return '今月の抽出回数が目安上限(${AiConfig.monthlyExtractSoftLimit}回)を超えています';
+      return AiConfig.extractSoftLimitWarning;
     }
     return null;
   }
@@ -710,7 +733,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     final usage = ref.read(currentAppUserProvider).value?.monthlyAiUsage;
     if (usage != null &&
         usage.imageGenCount >= AiConfig.monthlyImageGenSoftLimit) {
-      return '今月の画像生成回数が目安上限(${AiConfig.monthlyImageGenSoftLimit}枚)を超えています';
+      return AiConfig.imageGenSoftLimitWarning;
     }
     return null;
   }

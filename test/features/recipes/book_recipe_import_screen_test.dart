@@ -284,6 +284,7 @@ Widget _buildTestApp({
       if (appUser != null)
         currentAppUserProvider.overrideWith((ref) => Stream.value(appUser)),
       imagePickerProvider.overrideWithValue(imagePicker ?? _FakeImagePicker()),
+      recipeImageCompressorProvider.overrideWithValue(_RecordingCompressor()),
       recipeAiServiceProvider.overrideWithValue(aiService),
       aiUsageTrackerProvider.overrideWithValue(
         usageTracker ?? _RecordingAiUsageTracker(),
@@ -839,7 +840,7 @@ void main() {
     await tester.tap(find.text('フォーム保存完了'));
     await tester.pumpAndSettle();
 
-    expect(find.text('レシピを登録しましたが、画像保存エラー'), findsOneWidget);
+    expect(find.text('レシピを登録しましたが、画像保存エラー レシピ詳細画面からサムネを設定できます。'), findsOneWidget);
   });
 
   test('runWithConcurrencyLimit は同時並列数上限を守り全件を処理する', () async {
@@ -865,6 +866,61 @@ void main() {
     expect(processed, hasLength(5));
   });
 
+  test('runWithConcurrencyLimit は shouldContinue が false になると後続タスクを開始しない', () async {
+    final started = <int>[];
+    var keepGoing = true;
+
+    await runWithConcurrencyLimit<int>(
+      items: const [1, 2, 3, 4, 5],
+      concurrencyLimit: 1,
+      shouldContinue: () => keepGoing,
+      task: (item) async {
+        started.add(item);
+        if (item == 2) {
+          keepGoing = false;
+        }
+      },
+    );
+
+    expect(started, [1, 2]);
+  });
+
+  test('pickGalleryPhotos は上限5枚で打ち切り、読み込み完了順が前後しても選択順序を保持する', () async {
+    final pngs = [
+      for (var i = 1; i <= 6; i++) Uint8List.fromList([..._tinyPngBytes, i]),
+    ];
+    final picker = _CustomMultiImagePicker([
+      for (var i = 0; i < 6; i++)
+        XFile.fromData(
+          pngs[i],
+          name: 'book_page_${i + 1}.png',
+          mimeType: 'image/png',
+        ),
+    ]);
+    final compressor = _DelayFirstCompressor();
+    final container = ProviderContainer(
+      overrides: [
+        authStateChangesProvider.overrideWith((ref) => Stream.value(_FakeUser())),
+        imagePickerProvider.overrideWithValue(picker),
+        recipeImageCompressorProvider.overrideWithValue(compressor),
+        aiUsageTrackerProvider.overrideWithValue(_RecordingAiUsageTracker()),
+      ],
+    );
+    addTearDown(container.dispose);
+    final sub = container.listen(bookRecipeImportControllerProvider, (_, _) {});
+    addTearDown(sub.close);
+
+    final controller = container.read(bookRecipeImportControllerProvider.notifier);
+    await controller.pickGalleryPhotos();
+
+    final photos = container.read(bookRecipeImportControllerProvider).photos;
+    expect(photos, hasLength(AiConfig.maxBookPhotosPerRequest));
+    expect(
+      photos.map((p) => p.bytes.last).toList(),
+      [1, 2, 3, 4, 5],
+    );
+  });
+
   test('isBusy 中は抽出・一括生成・保存の二重操作を防止する', () async {
     final extractCompleter = Completer<List<ExtractedBookRecipe>>();
     final slowAi = _DelayedExtractAiService(extractCompleter);
@@ -873,6 +929,7 @@ void main() {
       overrides: [
         authStateChangesProvider.overrideWith((ref) => Stream.value(_FakeUser())),
         imagePickerProvider.overrideWithValue(_FakeImagePicker()),
+        recipeImageCompressorProvider.overrideWithValue(_RecordingCompressor()),
         recipeAiServiceProvider.overrideWithValue(slowAi),
         aiUsageTrackerProvider.overrideWithValue(_RecordingAiUsageTracker()),
       ],
@@ -951,6 +1008,38 @@ void main() {
     expect(err, isNull);
     expect(container.read(bookRecipeImportControllerProvider).isBusy, isFalse);
   });
+}
+
+class _CustomMultiImagePicker extends ImagePicker {
+  _CustomMultiImagePicker(this.files);
+
+  final List<XFile> files;
+
+  @override
+  Future<List<XFile>> pickMultiImage({
+    double? maxWidth,
+    double? maxHeight,
+    int? imageQuality,
+    int? limit,
+    bool requestFullMetadata = true,
+  }) async {
+    return files;
+  }
+}
+
+class _DelayFirstCompressor implements RecipeImageCompressor {
+  @override
+  Future<CompressedImageData> compressForUpload({
+    required Uint8List bytes,
+    required String mimeType,
+    int? maxDimension,
+  }) async {
+    // 1枚目だけ遅延させ、完了順が前後しても元の選択順が保持されることを検証する
+    if (bytes.last == 1) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    return CompressedImageData(bytes: bytes, mimeType: mimeType);
+  }
 }
 
 class _RecordingCompressor implements RecipeImageCompressor {

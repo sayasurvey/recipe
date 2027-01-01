@@ -110,10 +110,7 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
         mimeType: compressedPreview.mimeType,
         prompt: generated.prompt,
       );
-      final user =
-          ref.read(authStateChangesProvider).value ??
-          await ref.read(authStateChangesProvider.future);
-      final uid = user?.uid;
+      final uid = await ref.read(recipeImageUpdaterProvider).resolveUid();
       if (uid != null) {
         await ref.read(aiUsageTrackerProvider).recordImageGenUsage(uid);
       }
@@ -331,7 +328,7 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
                 child: Padding(
                   padding: const EdgeInsets.all(10),
                   child: Text(
-                    '今月の画像生成回数が目安上限(${AiConfig.monthlyImageGenSoftLimit}枚)を超えています。',
+                    '${AiConfig.imageGenSoftLimitWarning}。',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colorScheme.onTertiaryContainer,
                     ),

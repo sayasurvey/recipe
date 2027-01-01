@@ -113,6 +113,8 @@ void main() {
 
     expect(uploaded.storagePath, 'users/u1/recipes/r1_new.jpg');
     expect(repo.updateImageCount, 1);
+    // 旧画像削除は unawaited のためマイクロタスク完了を待って検証する
+    await Future<void>.delayed(Duration.zero);
     expect(storage.deletedPaths, ['users/u1/recipes/r1_old.jpg']);
   });
 

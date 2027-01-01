@@ -158,17 +158,22 @@ class _FakeRecipeRepository extends Fake implements RecipeRepository {
 }
 
 class _NoopAiUsageTracker implements AiUsageTracker {
+  final List<int> recordedCounts = [];
+
   @override
   Future<void> recordExtractUsage(String uid) async {}
 
   @override
-  Future<void> recordImageGenUsage(String uid, {int count = 1}) async {}
+  Future<void> recordImageGenUsage(String uid, {int count = 1}) async {
+    recordedCounts.add(count);
+  }
 }
 
 void main() {
   testWidgets('生成→再生成→サムネに設定 で true を返して閉じる', (tester) async {
     final ai = _FakeAiService();
     final repo = _FakeRecipeRepository();
+    final tracker = _NoopAiUsageTracker();
     bool? sheetResult;
 
     await tester.pumpWidget(
@@ -180,7 +185,7 @@ void main() {
           recipeAiServiceProvider.overrideWithValue(ai),
           recipeImageStorageProvider.overrideWithValue(_FakeImageStorage()),
           recipeRepositoryProvider.overrideWithValue(repo),
-          aiUsageTrackerProvider.overrideWithValue(_NoopAiUsageTracker()),
+          aiUsageTrackerProvider.overrideWithValue(tracker),
           imagePickerProvider.overrideWithValue(_FakeImagePicker()),
         ],
         child: MaterialApp(
@@ -223,6 +228,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repo.updateCount, 1);
+    expect(tracker.recordedCounts, [1, 1]);
     expect(sheetResult, isTrue);
   });
 

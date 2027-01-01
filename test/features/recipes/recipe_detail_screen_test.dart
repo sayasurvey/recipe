@@ -190,10 +190,12 @@ void main() {
 
   testWidgets('削除確認ダイアログで確定すると削除されホーム画面へ遷移する', (tester) async {
     final fakeRepo = _FakeRecipeRepository();
+    final fakeStorage = _FakeImageStorage();
     await tester.pumpWidget(
       _buildDetailTestApp(
         recipeState: AsyncData(_sampleRecipe()),
         repository: fakeRepo,
+        imageStorage: fakeStorage,
       ),
     );
     await tester.pumpAndSettle();
@@ -205,6 +207,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(fakeRepo.deletedIds, ['r1']);
+    expect(fakeStorage.deletedPaths, isEmpty);
     expect(find.text('ホーム画面'), findsOneWidget);
     expect(find.text('レシピを削除しました。'), findsOneWidget);
   });

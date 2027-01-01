@@ -100,21 +100,25 @@ Future<RecipePhotoInput> readPickedPhoto(
   RecipeImageCompressor? compressor,
   int? maxDimension,
 }) async {
+  final fileSize = await file.length();
+  if (fileSize > AiConfig.maxPickedImageBytes) {
+    throw const RecipeAiFailure('画像サイズが大きすぎます（20MB以下の写真を選択してください）。');
+  }
   final rawBytes = await file.readAsBytes();
-  final rawMime = inferImageMimeType(
-    file.name,
-    reportedMimeType: file.mimeType,
-  );
+  final detectedMime = detectImageMimeTypeFromBytes(rawBytes);
+  if (detectedMime == null) {
+    throw const RecipeAiFailure('対応していない画像形式です（JPEG / PNG / WebP のみ）。');
+  }
   if (compressor == null) {
     return RecipePhotoInput(
       bytes: rawBytes,
-      mimeType: rawMime,
+      mimeType: detectedMime,
       fileName: file.name,
     );
   }
   final compressed = await compressor.compressForUpload(
     bytes: rawBytes,
-    mimeType: rawMime,
+    mimeType: detectedMime,
     maxDimension: maxDimension,
   );
   return RecipePhotoInput(

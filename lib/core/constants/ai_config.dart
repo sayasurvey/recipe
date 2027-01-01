@@ -36,6 +36,9 @@ class AiConfig {
   /// Cloud Storage セキュリティルールと一致させた最大アップロードバイト数（5MB）。
   static const int maxUploadImageBytes = 5 * 1024 * 1024;
 
+  /// `image_picker` 選択直後にメモリへ読み込む最大ファイルサイズ（OOM 防止・20MB）。
+  static const int maxPickedImageBytes = 20 * 1024 * 1024;
+
   /// 画像生成リクエストへ添付する参照写真の最大枚数。
   static const int maxReferencePhotosForImageGen = 2;
 
@@ -65,6 +68,14 @@ class AiConfig {
 
   /// 月次レシピ抽出のソフトリミット。
   static const int monthlyExtractSoftLimit = 60;
+
+  /// 月次抽出回数のソフトリミット超過警告メッセージ。
+  static const String extractSoftLimitWarning =
+      '今月の抽出回数が目安上限($monthlyExtractSoftLimit回)を超えています';
+
+  /// 月次画像生成回数のソフトリミット超過警告メッセージ。
+  static const String imageGenSoftLimitWarning =
+      '今月の画像生成回数が目安上限($monthlyImageGenSoftLimit枚)を超えています';
 }
 
 /// Gemini 画像生成で選択できるスタイルプリセット（仕様書 3.5）。

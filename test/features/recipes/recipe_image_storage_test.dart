@@ -525,6 +525,18 @@ void main() {
         ownerUid: 'u1',
       );
       await storage.deleteByPath(
+        'users/u1/other/a.jpg',
+        ownerUid: 'u1',
+      );
+      await storage.deleteByPath(
+        'users/u1/recipes/sub/a.jpg',
+        ownerUid: 'u1',
+      );
+      await storage.deleteByPath(
+        'users/u1/recipes/',
+        ownerUid: 'u1',
+      );
+      await storage.deleteByPath(
         'users/u1/recipes/../other/a.jpg',
         ownerUid: 'u1',
       );

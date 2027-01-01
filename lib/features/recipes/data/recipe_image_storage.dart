@@ -24,7 +24,7 @@ abstract interface class RecipeImageStorage {
     required String mimeType,
   });
 
-  /// `users/{ownerUid}/` プレフィックスとパストラバーサルを検証して削除する。
+  /// `users/{ownerUid}/recipes/{fileName}` のパスとパストラバーサルを検証して削除する。
   Future<void> deleteByPath(
     String storagePath, {
     required String ownerUid,
@@ -118,10 +118,15 @@ class FirebaseRecipeImageStorage implements RecipeImageStorage {
     required String ownerUid,
   }) async {
     final trimmedPath = storagePath.trim();
+    final expectedPrefix = 'users/$ownerUid/recipes/';
     if (trimmedPath.isEmpty ||
         !RecipeRepository.isValidDocumentId(ownerUid) ||
         trimmedPath.contains('..') ||
-        !trimmedPath.startsWith('users/$ownerUid/')) {
+        !trimmedPath.startsWith(expectedPrefix)) {
+      return;
+    }
+    final fileName = trimmedPath.substring(expectedPrefix.length);
+    if (fileName.isEmpty || fileName.contains('/')) {
       return;
     }
     try {

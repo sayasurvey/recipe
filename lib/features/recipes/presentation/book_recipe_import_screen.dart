@@ -94,7 +94,7 @@ class _BookRecipeImportScreenState
         ? '${result.createdIds.length}件登録しました（一部サムネ画像の保存に失敗しました）。'
         : '${result.createdIds.length}件のレシピを登録しました。';
     final message = result.hadError
-        ? '$baseMessage 未登録のレシピ（${result.failedCount > 0 ? '${result.failedCount}件失敗' : '一部未完了'}）は再試行できます。'
+        ? '$baseMessage 未登録のレシピ${result.unprocessedCount > 0 ? '（${result.unprocessedCount}件）' : ''}は再試行できます${result.failedCount > 0 ? '（失敗: ${result.failedCount}件）' : ''}。'
         : baseMessage;
     _showSnackBar(message);
 
@@ -125,7 +125,7 @@ class _BookRecipeImportScreenState
         savedId,
       );
       if (thumbError != null && mounted) {
-        _showSnackBar('レシピを登録しましたが、$thumbError');
+        _showSnackBar('レシピを登録しましたが、$thumbError レシピ詳細画面からサムネを設定できます。');
       }
     }
   }

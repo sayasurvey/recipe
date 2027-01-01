@@ -371,9 +371,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
             bookPageHint: bookPageHint,
           );
       // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず非同期で利用回数を記録する
-      if (uid != null) {
-        unawaited(usageTracker.recordExtractUsage(uid));
-      }
+      recordExtractUsageUnawaited(usageTracker, uid);
       if (!ref.mounted) {
         return;
       }
@@ -449,8 +447,8 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
             customPrompt: customPrompt,
           );
       // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず非同期で利用回数を記録する
-      if (usageTracker != null && uid != null) {
-        unawaited(usageTracker.recordImageGenUsage(uid));
+      if (usageTracker != null) {
+        recordImageGenUsageUnawaited(usageTracker, uid);
       }
       if (!ref.mounted) {
         return false;
@@ -577,17 +575,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       );
     } finally {
       // 画面離脱（dispose）後も成功分の利用回数を非同期で記録する
-      if (successCount > 0 && uid != null) {
-        unawaited(
-          usageTracker
-              .recordImageGenUsage(uid, count: successCount)
-              .catchError((Object e) {
-                if (kDebugMode) {
-                  debugPrint('recordImageGenUsage skipped: $e');
-                }
-              }),
-        );
-      }
+      recordImageGenUsageUnawaited(usageTracker, uid, count: successCount);
       if (ref.mounted) {
         state = state.copyWith(isGeneratingAll: false, statusMessage: null);
       }

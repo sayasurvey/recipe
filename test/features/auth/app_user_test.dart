@@ -93,6 +93,27 @@ void main() {
       expect(nextMonth.extractCount, 0);
       expect(nextMonth.imageGenCount, 0);
       expect(nextMonth.nutritionCount, 0);
+
+      // 未来月や不正形式の yearMonth も当月 0 回へフォールバックする
+      const future = MonthlyAiUsage(
+        yearMonth: '2028-05',
+        extractCount: 9,
+        imageGenCount: 4,
+        nutritionCount: 2,
+      );
+      final fromFuture = future.forCurrentMonth(DateTime(2027, 1, 1));
+      expect(fromFuture.yearMonth, '2027-01');
+      expect(fromFuture.extractCount, 0);
+      expect(fromFuture.imageGenCount, 0);
+      expect(fromFuture.nutritionCount, 0);
+
+      const invalid = MonthlyAiUsage(
+        yearMonth: 'invalid-ym',
+        extractCount: 3,
+      );
+      final fromInvalid = invalid.forCurrentMonth(DateTime(2027, 1, 1));
+      expect(fromInvalid.yearMonth, '2027-01');
+      expect(fromInvalid.extractCount, 0);
     });
   });
 

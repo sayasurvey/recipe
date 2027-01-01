@@ -1,5 +1,4 @@
-import 'dart:async';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +8,7 @@ import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_import_helpers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/widgets/recipe_image_style_selector.dart';
 
@@ -107,9 +107,7 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
             customPrompt: _customPromptController.text,
           );
       // AI 呼び出し完了後は圧縮成否・画面離脱に関わらず非同期で利用回数を記録する
-      if (uid != null) {
-        unawaited(usageTracker.recordImageGenUsage(uid));
-      }
+      recordImageGenUsageUnawaited(usageTracker, uid);
       if (!mounted) {
         return;
       }
@@ -130,13 +128,21 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
       }
       setState(() => _preview = storedPreview);
     } on RecipeAiFailure catch (e) {
-      debugPrint('[AI_DEBUG] RecipeImageGenSheet RecipeAiFailure code=${e.code} message=${e.message}');
+      if (kDebugMode) {
+        debugPrint(
+          '[AI_DEBUG] RecipeImageGenSheet RecipeAiFailure code=${e.code} message=${e.message}',
+        );
+      }
       if (!mounted) {
         return;
       }
       setState(() => _errorMessage = e.message);
     } catch (e, st) {
-      debugPrint('[AI_DEBUG] RecipeImageGenSheet unexpected error type=${e.runtimeType} error=$e\n$st');
+      if (kDebugMode) {
+        debugPrint(
+          '[AI_DEBUG] RecipeImageGenSheet unexpected error type=${e.runtimeType} error=$e\n$st',
+        );
+      }
       if (!mounted) {
         return;
       }

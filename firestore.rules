@@ -117,35 +117,44 @@ service cloud.firestore {
         );
     }
 
-    // 1. 新しい yearMonth は request.time を基準とした妥当な範囲（UTC-12h〜+14h）のみ許可し、
+    // 1. 既存ドキュメントに monthlyAiUsage が存在する場合、deleteField() 等による削除を禁止する
+    //    （削除→次回作成/更新による全カウント 0 リセットを防ぐ）。
+    // 2. 新しい yearMonth は request.time を基準とした妥当な範囲（UTC-12h〜+14h）のみ許可し、
     //    未来月への不正ジャンプ（例: '2099-01'）を防ぐ。
-    // 2. 既存ドキュメントに有効な yearMonth がある場合は、過去月への巻き戻しを禁止する
+    // 3. 既存ドキュメントに有効な yearMonth がある場合は、過去月への巻き戻しを禁止する
     //    （'YYYY-MM' の辞書順比較 >=）。これにより月替わり境界での往復リセットを防ぐ。
-    // 3. 同一月の更新では各カウントの減少（リセット改ざん）を禁止する。
-    // 4. 既存ドキュメントの monthlyAiUsage が欠落・非 map・yearMonth 不正の場合は、
+    // 4. 同一月の更新では各カウントの減少（リセット改ざん）を禁止する。
+    // 5. 既存ドキュメントの monthlyAiUsage が欠落・非 map・yearMonth 不正の場合は、
     //    isValidMonthlyAiUsage と request.time 範囲チェックを満たせば更新（リカバリ）を許可する。
-    // NOTE: より厳格な運用を行う場合は Cloud Functions 側でのみ更新する構成へ移行する
+    // NOTE（MVP ベストエフォート前提で許容する既知リスク）:
+    //   - request.time の UTC-12h〜+14h 許容により、月末 14 時間以内の翌月先行ジャンプ（1回のみ）が可能
+    //   - 所有者による users/{uid} の delete → 再 create によるリセット余地がある
+    //   - 同一月でのカウント増加幅に上限がない
+    //   上記を厳格化する際は Cloud Functions 側でのみ更新する構成へ移行すること。
     function isValidMonthlyAiUsageUpdate() {
-      return !('monthlyAiUsage' in request.resource.data)
-        || (
-          isValidMonthlyAiUsage(request.resource.data.monthlyAiUsage)
-          && isAllowedCurrentYearMonth(request.resource.data.monthlyAiUsage.yearMonth)
-          && (
-            !hasValidExistingYearMonth()
-            || (
+      return (
+        !('monthlyAiUsage' in resource.data)
+        && !('monthlyAiUsage' in request.resource.data)
+      ) || (
+        ('monthlyAiUsage' in request.resource.data)
+        && isValidMonthlyAiUsage(request.resource.data.monthlyAiUsage)
+        && isAllowedCurrentYearMonth(request.resource.data.monthlyAiUsage.yearMonth)
+        && (
+          !hasValidExistingYearMonth()
+          || (
+            request.resource.data.monthlyAiUsage.yearMonth
+              >= resource.data.monthlyAiUsage.yearMonth
+            && (
               request.resource.data.monthlyAiUsage.yearMonth
-                >= resource.data.monthlyAiUsage.yearMonth
-              && (
-                request.resource.data.monthlyAiUsage.yearMonth
-                  > resource.data.monthlyAiUsage.yearMonth
-                || isMonotonicUsageCounts(
-                  request.resource.data.monthlyAiUsage,
-                  resource.data.monthlyAiUsage
-                )
+                > resource.data.monthlyAiUsage.yearMonth
+              || isMonotonicUsageCounts(
+                request.resource.data.monthlyAiUsage,
+                resource.data.monthlyAiUsage
               )
             )
           )
-        );
+        )
+      );
     }
 
     function isValidUserFields(data) {
@@ -327,6 +336,9 @@ service cloud.firestore {
         && isCreatedAtUnchanged()
         && (!('updatedAt' in request.resource.data)
           || request.resource.data.updatedAt == request.time);
+      // NOTE: MVP ではアカウント削除のため所有者の delete を許可している。
+      // delete → 再 create による monthlyAiUsage リセットを厳格に防ぐ場合は
+      // Cloud Functions 経由での管理へ移行すること。
       allow delete: if isOwner(uid);
 
       match /recipes/{recipeId} {

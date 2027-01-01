@@ -105,6 +105,9 @@ class _FakeAiService implements RecipeAiService {
 }
 
 class _RecordingCompressor implements RecipeImageCompressor {
+  _RecordingCompressor({this.shouldThrow = false});
+
+  final bool shouldThrow;
   final List<int?> maxDimensions = [];
   int callCount = 0;
 
@@ -116,6 +119,9 @@ class _RecordingCompressor implements RecipeImageCompressor {
   }) async {
     callCount++;
     maxDimensions.add(maxDimension);
+    if (shouldThrow) {
+      throw Exception('compress failed');
+    }
     return CompressedImageData(bytes: bytes, mimeType: mimeType);
   }
 }
@@ -565,5 +571,105 @@ void main() {
     await tester.pump();
 
     expect(tracker.recordedCounts, [1]);
+  });
+
+  testWidgets('AI 生成成功後に画像圧縮が失敗しても利用回数が記録される', (tester) async {
+    final ai = _FakeAiService();
+    final tracker = _NoopAiUsageTracker();
+    final compressor = _RecordingCompressor(shouldThrow: true);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateChangesProvider.overrideWith(
+            (ref) => Stream.value(_FakeUser()),
+          ),
+          recipeAiServiceProvider.overrideWithValue(ai),
+          recipeImageStorageProvider.overrideWithValue(_FakeImageStorage()),
+          recipeImageCompressorProvider.overrideWithValue(compressor),
+          recipeRepositoryProvider.overrideWithValue(_FakeRecipeRepository()),
+          aiUsageTrackerProvider.overrideWithValue(tracker),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) {
+                ref.watch(authStateChangesProvider);
+                return FilledButton(
+                  onPressed: () => showRecipeImageGenSheet(
+                    context,
+                    recipe: const Recipe(id: 'r1', title: 'カレー'),
+                  ),
+                  child: const Text('開く'),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('開く'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('画像を生成'));
+    await tester.tap(find.text('画像を生成'));
+    await tester.pumpAndSettle();
+
+    expect(ai.generateCount, 1);
+    expect(tracker.recordedCounts, [1]);
+    expect(find.text('画像の生成に失敗しました。時間をおいて再試行してください。'), findsOneWidget);
+  });
+
+  testWidgets('前月のソフトリミット超過データでは当月の警告を表示しない', (tester) async {
+    final appUser = AppUser(
+      uid: 'u1',
+      monthlyAiUsage: const MonthlyAiUsage(
+        yearMonth: '2020-01',
+        imageGenCount: AiConfig.monthlyImageGenSoftLimit + 10,
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authStateChangesProvider.overrideWith(
+            (ref) => Stream.value(_FakeUser()),
+          ),
+          currentAppUserProvider.overrideWith((ref) => Stream.value(appUser)),
+          recipeAiServiceProvider.overrideWithValue(_FakeAiService()),
+          recipeImageStorageProvider.overrideWithValue(_FakeImageStorage()),
+          recipeRepositoryProvider.overrideWithValue(_FakeRecipeRepository()),
+          aiUsageTrackerProvider.overrideWithValue(_NoopAiUsageTracker()),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) {
+                ref.watch(authStateChangesProvider);
+                ref.watch(currentAppUserProvider);
+                return FilledButton(
+                  onPressed: () => showRecipeImageGenSheet(
+                    context,
+                    recipe: const Recipe(id: 'r1', title: 'カレー'),
+                  ),
+                  child: const Text('開く'),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('開く'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        '今月の画像生成回数が目安上限(${AiConfig.monthlyImageGenSoftLimit}枚)を超えています。',
+      ),
+      findsNothing,
+    );
   });
 }

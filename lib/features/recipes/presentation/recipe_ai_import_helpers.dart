@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
+import 'package:recipe_pocket/features/recipes/data/ai_usage_tracker.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 
 const Object _unset = Object();
@@ -77,4 +81,36 @@ String? checkMonthlyImageGenLimit(Ref ref) {
     return AiConfig.imageGenSoftLimitWarning;
   }
   return null;
+}
+
+/// レシピ抽出回数を非同期で記録する（例外は握りつぶし、デバッグ時のみログ出力）。
+void recordExtractUsageUnawaited(AiUsageTracker tracker, String? uid) {
+  if (uid == null) {
+    return;
+  }
+  unawaited(
+    tracker.recordExtractUsage(uid).catchError((Object e) {
+      if (kDebugMode) {
+        debugPrint('recordExtractUsage skipped: $e');
+      }
+    }),
+  );
+}
+
+/// 画像生成回数を非同期で記録する（例外は握りつぶし、デバッグ時のみログ出力）。
+void recordImageGenUsageUnawaited(
+  AiUsageTracker tracker,
+  String? uid, {
+  int count = 1,
+}) {
+  if (uid == null || count <= 0) {
+    return;
+  }
+  unawaited(
+    tracker.recordImageGenUsage(uid, count: count).catchError((Object e) {
+      if (kDebugMode) {
+        debugPrint('recordImageGenUsage skipped: $e');
+      }
+    }),
+  );
 }

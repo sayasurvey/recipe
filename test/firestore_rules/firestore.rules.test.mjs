@@ -9,6 +9,7 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   serverTimestamp,
@@ -677,6 +678,147 @@ describe('Firestore Security Rules', () => {
             yearMonth: currentYm,
             extractCount: 0,
             imageGenCount: 1,
+            nutritionCount: 0,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+    });
+
+    it('既存の monthlyAiUsage を deleteField() で削除する更新は拒否される', async () => {
+      const initialTime = Timestamp.fromDate(now);
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'users/alice'), {
+          monthlyAiUsage: {
+            yearMonth: currentYm,
+            extractCount: 5,
+            imageGenCount: 3,
+            nutritionCount: 1,
+          },
+          createdAt: initialTime,
+          updatedAt: initialTime,
+        });
+      });
+
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const userRef = doc(db, 'users/alice');
+
+      await assertFails(
+        updateDoc(userRef, {
+          monthlyAiUsage: deleteField(),
+          updatedAt: serverTimestamp(),
+        }),
+      );
+    });
+
+    it('個別カウントが欠落・非整数の既存データでも正常なカウント減少は防ぎつつリカバリ更新できる', async () => {
+      const initialTime = Timestamp.fromDate(now);
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'users/alice'), {
+          monthlyAiUsage: {
+            yearMonth: currentYm,
+            extractCount: 'bad',
+            imageGenCount: 3,
+            // nutritionCount は欠落
+          },
+          createdAt: initialTime,
+          updatedAt: initialTime,
+        });
+      });
+
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const userRef = doc(db, 'users/alice');
+
+      // 正常な整数である imageGenCount の減少は拒否
+      await assertFails(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: currentYm,
+            extractCount: 1,
+            imageGenCount: 2,
+            nutritionCount: 0,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // 非整数・欠落フィールドはリカバリしつつ imageGenCount >= 3 なら許可
+      await assertSucceeds(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: currentYm,
+            extractCount: 1,
+            imageGenCount: 3,
+            nutritionCount: 0,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+    });
+
+    it('createdAt がない既存ドキュメントや updatedAt 省略時の更新を許可する', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'users/alice'), {
+          displayName: 'Alice',
+        });
+      });
+
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const userRef = doc(db, 'users/alice');
+
+      await assertSucceeds(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: currentYm,
+            extractCount: 1,
+            imageGenCount: 0,
+            nutritionCount: 0,
+          },
+        }),
+      );
+    });
+
+    it('許容範囲外（2ヶ月前・2ヶ月後）の yearMonth への更新は拒否される', async () => {
+      const initialTime = Timestamp.fromDate(now);
+      const twoMonthsAgo = formatYearMonthUtc(
+        new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 15)),
+      );
+      const twoMonthsLater = formatYearMonthUtc(
+        new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 2, 15)),
+      );
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'users/alice'), {
+          monthlyAiUsage: {
+            yearMonth: currentYm,
+            extractCount: 1,
+            imageGenCount: 0,
+            nutritionCount: 0,
+          },
+          createdAt: initialTime,
+          updatedAt: initialTime,
+        });
+      });
+
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const userRef = doc(db, 'users/alice');
+
+      await assertFails(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: twoMonthsAgo,
+            extractCount: 0,
+            imageGenCount: 0,
+            nutritionCount: 0,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+      await assertFails(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: twoMonthsLater,
+            extractCount: 0,
+            imageGenCount: 0,
             nutritionCount: 0,
           },
           updatedAt: serverTimestamp(),

@@ -697,6 +697,91 @@ void main() {
     expect(tracker.recordedImageGenCounts, [1]);
   });
 
+  testWidgets('一括サムネイル生成の途中で画面を破棄した際に成功分の利用回数が記録される', (tester) async {
+    final secondCompleter = Completer<GeneratedRecipeImage>();
+    final fakeAi = _DelayedGenerateAiService(secondCompleter: secondCompleter);
+    final tracker = _RecordingAiUsageTracker();
+
+    await tester.pumpWidget(
+      _buildTestApp(aiService: fakeAi, usageTracker: tracker),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('写真を選択'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AIでレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('選択中のサムネを一括生成（2件）'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('選択中のサムネを一括生成（2件）'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('選択中のサムネを一括生成（2件）'));
+    await tester.pump();
+    await tester.pump();
+
+    // 1件目完了後・2件目待機中に画面を破棄（dispose）
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    secondCompleter.complete(
+      GeneratedRecipeImage(
+        bytes: _tinyPngBytes,
+        mimeType: 'image/png',
+        prompt: 'prompt 2',
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(tracker.recordedImageGenCounts, [1]);
+  });
+
+  testWidgets('単発サムネイル生成待機中に画面を破棄しても完了後に利用回数が記録される', (tester) async {
+    final fakeAi = _DelayedGenerateAiService(singleRecipe: true);
+    final tracker = _RecordingAiUsageTracker();
+
+    await tester.pumpWidget(
+      _buildTestApp(aiService: fakeAi, usageTracker: tracker),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('写真を選択'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AIでレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('サムネを生成'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('サムネを生成'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('サムネを生成'));
+    await tester.pump();
+    expect(fakeAi.singleCompleters, hasLength(1));
+
+    // 生成完了前に画面を破棄（dispose）
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    fakeAi.singleCompleters.first.complete(
+      GeneratedRecipeImage(
+        bytes: _tinyPngBytes,
+        mimeType: 'image/png',
+        prompt: 'prompt single',
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(tracker.recordedImageGenCounts, [1]);
+  });
+
   testWidgets('ギャラリー選択の例外時はエラーメッセージを表示する', (tester) async {
     await tester.pumpWidget(
       _buildTestApp(
@@ -1174,5 +1259,41 @@ class _DelayedExtractAiService implements RecipeAiService {
     String? customPrompt,
   }) {
     throw UnimplementedError();
+  }
+}
+
+class _DelayedGenerateAiService extends _FakeRecipeAiService {
+  _DelayedGenerateAiService({
+    this.secondCompleter,
+    super.singleRecipe,
+  });
+
+  final Completer<GeneratedRecipeImage>? secondCompleter;
+  final List<Completer<GeneratedRecipeImage>> singleCompleters = [];
+
+  @override
+  Future<GeneratedRecipeImage> generateRecipeThumbnail({
+    required Recipe recipe,
+    List<RecipePhotoInput> referencePhotos = const [],
+    String? description,
+    String? visualHint,
+    RecipeImageStyle style = RecipeImageStyle.naturalPhoto,
+    String? customPrompt,
+  }) async {
+    generateCallCount++;
+    if (secondCompleter != null) {
+      // 1件目は即座に成功させ、2件目で待機して途中 dispose を検証する
+      if (generateCallCount == 1) {
+        return GeneratedRecipeImage(
+          bytes: _tinyPngBytes,
+          mimeType: 'image/png',
+          prompt: 'prompt 1',
+        );
+      }
+      return secondCompleter!.future;
+    }
+    final completer = Completer<GeneratedRecipeImage>();
+    singleCompleters.add(completer);
+    return completer.future;
   }
 }

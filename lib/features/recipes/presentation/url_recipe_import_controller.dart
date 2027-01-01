@@ -231,9 +231,7 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
             pageTitle: fetched.pageTitle,
           );
       // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず非同期で利用回数を記録する
-      if (uid != null) {
-        unawaited(usageTracker.recordExtractUsage(uid));
-      }
+      recordExtractUsageUnawaited(usageTracker, uid);
       if (!ref.mounted) {
         return;
       }
@@ -358,9 +356,7 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
             customPrompt: customPrompt,
           );
       // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず非同期で利用回数を記録する
-      if (uid != null) {
-        unawaited(usageTracker.recordImageGenUsage(uid));
-      }
+      recordImageGenUsageUnawaited(usageTracker, uid);
       if (!ref.mounted) {
         return false;
       }

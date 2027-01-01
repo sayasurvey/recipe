@@ -270,4 +270,30 @@ void main() {
     expect(map['imageGenCount'], 1);
     expect(map['nutritionCount'], 0);
   });
+
+  test('一部カウントのみ欠落・非数値でも正常なカウントを保持して加算更新する', () async {
+    final fakeDb = _FakeFirebaseFirestore(
+      snapshot: _FakeDocumentSnapshot(
+        exists: true,
+        rawData: {
+          'monthlyAiUsage': {
+            'yearMonth': currentYearMonth,
+            'extractCount': 'bad',
+            'imageGenCount': 4,
+            // nutritionCount は欠落
+          },
+        },
+      ),
+    );
+    final tracker = FirestoreAiUsageTracker(firestore: fakeDb);
+
+    await tracker.recordExtractUsage('u1');
+    final map =
+        fakeDb.lastTransaction!.updatedData!['monthlyAiUsage']
+            as Map<String, dynamic>;
+    expect(map['yearMonth'], currentYearMonth);
+    expect(map['extractCount'], 1);
+    expect(map['imageGenCount'], 4);
+    expect(map['nutritionCount'], 0);
+  });
 }

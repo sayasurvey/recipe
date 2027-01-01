@@ -7,7 +7,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/home/presentation/home_screen.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_storage.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
 
 class _FakeUser extends Fake implements User {
@@ -18,7 +21,34 @@ class _FakeUser extends Fake implements User {
   String? get displayName => 'テストユーザー';
 }
 
-Widget _buildHomeTestApp({required Stream<List<Recipe>> Function() stream}) {
+class _FakeRecipeRepository extends Fake implements RecipeRepository {
+  _FakeRecipeRepository({this.onDeleteRecipes});
+
+  final Future<void> Function(String uid, List<String> recipeIds)?
+  onDeleteRecipes;
+
+  @override
+  Future<void> deleteRecipes(String uid, List<String> recipeIds) async {
+    if (onDeleteRecipes != null) {
+      await onDeleteRecipes!(uid, recipeIds);
+    }
+  }
+}
+
+class _FakeRecipeImageStorage extends Fake implements RecipeImageStorage {
+  final List<String> deletedPaths = [];
+
+  @override
+  Future<void> deleteByPath(String storagePath, {String? ownerUid}) async {
+    deletedPaths.add(storagePath);
+  }
+}
+
+Widget _buildHomeTestApp({
+  required Stream<List<Recipe>> Function() stream,
+  RecipeRepository? repository,
+  RecipeImageStorage? imageStorage,
+}) {
   final router = GoRouter(
     initialLocation: AppRoutes.home,
     routes: [
@@ -40,6 +70,10 @@ Widget _buildHomeTestApp({required Stream<List<Recipe>> Function() stream}) {
     overrides: [
       authStateChangesProvider.overrideWith((ref) => Stream.value(_FakeUser())),
       recipesProvider.overrideWith((ref) => stream()),
+      if (repository != null)
+        recipeRepositoryProvider.overrideWithValue(repository),
+      if (imageStorage != null)
+        recipeImageStorageProvider.overrideWithValue(imageStorage),
     ],
     child: MaterialApp.router(routerConfig: router),
   );
@@ -155,5 +189,119 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byIcon(Icons.star_rounded), findsNWidgets(5));
     expect(find.text('120分'), findsOneWidget);
+  });
+
+  testWidgets('しょうゆ検索で材料に醤油を使うレシピが絞り込まれ、クリアで全件戻る', (tester) async {
+    final recipes = [
+      const Recipe(
+        id: 'r1',
+        title: '鶏の照り焼き',
+        ingredients: [Ingredient(id: 'i1', name: '醤油', amount: '大さじ2')],
+      ),
+      const Recipe(
+        id: 'r2',
+        title: '塩ラーメン',
+        ingredients: [Ingredient(id: 'i2', name: '塩', amount: '小さじ1')],
+      ),
+    ];
+
+    await tester.pumpWidget(
+      _buildHomeTestApp(stream: () => Stream.value(recipes)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'しょうゆ');
+    await tester.pumpAndSettle();
+
+    expect(find.text('鶏の照り焼き'), findsOneWidget);
+    expect(find.text('塩ラーメン'), findsNothing);
+
+    await tester.enterText(find.byType(TextField), '存在しない食材');
+    await tester.pumpAndSettle();
+
+    expect(find.text('検索をクリア'), findsOneWidget);
+    await tester.tap(find.text('検索をクリア'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('鶏の照り焼き'), findsOneWidget);
+    expect(find.text('塩ラーメン'), findsOneWidget);
+  });
+
+  testWidgets('長押しで複数選択モードに入り、選択したレシピを一括削除できる', (tester) async {
+    List<String>? deletedIds;
+    final fakeStorage = _FakeRecipeImageStorage();
+    final recipes = [
+      const Recipe(
+        id: 'r1',
+        title: 'カレーライス',
+        imageStoragePath: 'users/test_uid/recipes/r1.jpg',
+      ),
+      const Recipe(id: 'r2', title: '親子丼'),
+      const Recipe(id: 'r3', title: '肉じゃが'),
+    ];
+
+    await tester.pumpWidget(
+      _buildHomeTestApp(
+        stream: () => Stream.value(recipes),
+        repository: _FakeRecipeRepository(
+          onDeleteRecipes: (uid, recipeIds) async {
+            deletedIds = recipeIds;
+          },
+        ),
+        imageStorage: fakeStorage,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('カレーライス'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1件選択中'), findsOneWidget);
+
+    await tester.tap(find.text('親子丼'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('2件選択中'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('選択したレシピを削除'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('2件のレシピを削除しますか？'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '削除'));
+    await tester.pumpAndSettle();
+
+    expect(deletedIds, unorderedEquals(['r1', 'r2']));
+    expect(fakeStorage.deletedPaths, ['users/test_uid/recipes/r1.jpg']);
+    expect(find.text('2件のレシピを削除しました。'), findsOneWidget);
+    expect(find.text('Recipe Pocket'), findsOneWidget);
+  });
+
+  testWidgets('AppBarの複数選択ボタンから全選択・全解除・キャンセルできる', (tester) async {
+    final recipes = [
+      const Recipe(id: 'r1', title: 'カレーライス'),
+      const Recipe(id: 'r2', title: '親子丼'),
+    ];
+
+    await tester.pumpWidget(
+      _buildHomeTestApp(stream: () => Stream.value(recipes)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('複数選択'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('0件選択中'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('すべて選択'));
+    await tester.pumpAndSettle();
+    expect(find.text('2件選択中'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('全解除'));
+    await tester.pumpAndSettle();
+    expect(find.text('0件選択中'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('選択を解除'));
+    await tester.pumpAndSettle();
+    expect(find.text('Recipe Pocket'), findsOneWidget);
   });
 }

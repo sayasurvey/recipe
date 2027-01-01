@@ -74,6 +74,18 @@ class RecipeController extends Notifier<AsyncValue<void>> {
     return result ?? false;
   }
 
+  /// 複数のレシピを一括削除する。
+  Future<bool> deleteRecipes(List<String> recipeIds) async {
+    final result = await _runAction<bool>(
+      (uid) async {
+        await ref.read(recipeRepositoryProvider).deleteRecipes(uid, recipeIds);
+        return true;
+      },
+      fallbackErrorMessage: 'レシピの削除に失敗しました。',
+    );
+    return result ?? false;
+  }
+
   Future<T?> _runAction<T>(
     Future<T> Function(String uid) action, {
     required String fallbackErrorMessage,

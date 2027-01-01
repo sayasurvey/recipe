@@ -61,14 +61,47 @@ class BookImportSaveResult {
   const BookImportSaveResult({
     required this.createdIds,
     required this.imageUploadFailedCount,
+    this.failedCount = 0,
     this.errorMessage,
   });
 
   final List<String> createdIds;
   final int imageUploadFailedCount;
+  final int failedCount;
   final String? errorMessage;
 
-  bool get hadError => errorMessage != null;
+  bool get hadError => errorMessage != null || failedCount > 0;
+}
+
+/// 制限付き並列数で [items] を処理する汎用ワーカープールヘルパー。
+///
+/// 遅いタスクが他タスクの開始をブロックしないよう、空きワーカーから順に次の要素を取り出す。
+Future<void> runWithConcurrencyLimit<T>({
+  required List<T> items,
+  required int concurrencyLimit,
+  required Future<void> Function(T item) task,
+  bool Function()? shouldContinue,
+}) async {
+  if (items.isEmpty || concurrencyLimit <= 0) {
+    return;
+  }
+  final total = items.length;
+  final workerCount = total < concurrencyLimit ? total : concurrencyLimit;
+  var nextCursor = 0;
+
+  Future<void> runWorker() async {
+    while (shouldContinue == null || shouldContinue()) {
+      if (nextCursor >= total) {
+        return;
+      }
+      final item = items[nextCursor++];
+      await task(item);
+    }
+  }
+
+  await Future.wait([
+    for (var i = 0; i < workerCount; i++) runWorker(),
+  ]);
 }
 
 /// レシピ本取り込み画面の状態。
@@ -160,7 +193,8 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       if (file == null || !ref.mounted) {
         return;
       }
-      final photo = await readPickedPhoto(file);
+      final compressor = ref.read(recipeImageCompressorProvider);
+      final photo = await readPickedPhoto(file, compressor: compressor);
       if (!ref.mounted) {
         return;
       }
@@ -198,10 +232,12 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       if (files.isEmpty || !ref.mounted) {
         return;
       }
-      final added = <RecipePhotoInput>[];
-      for (final file in files.take(remaining)) {
-        added.add(await readPickedPhoto(file));
-      }
+      final compressor = ref.read(recipeImageCompressorProvider);
+      final added = await Future.wait(
+        files.take(remaining).map(
+          (file) => readPickedPhoto(file, compressor: compressor),
+        ),
+      );
       if (!ref.mounted) {
         return;
       }
@@ -403,6 +439,18 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
             style: state.selectedStyle,
             customPrompt: customPrompt,
           );
+      // メモリ滞留を抑えるため、非圧縮バイト列は状態保持前にリサイズ・圧縮する
+      final compressedThumb = await ref
+          .read(recipeImageCompressorProvider)
+          .compressForUpload(
+            bytes: generated.bytes,
+            mimeType: generated.mimeType,
+          );
+      final storedThumbnail = GeneratedRecipeImage(
+        bytes: compressedThumb.bytes,
+        mimeType: compressedThumb.mimeType,
+        prompt: generated.prompt,
+      );
       if (recordUsage && uid != null) {
         await ref.read(aiUsageTrackerProvider).recordImageGenUsage(uid);
       }
@@ -412,7 +460,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       _updateCandidate(
         index,
         (current) => current.copyWith(
-          thumbnail: generated,
+          thumbnail: storedThumbnail,
           isGeneratingImage: false,
           imageError: null,
         ),
@@ -487,19 +535,11 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     );
 
     try {
-      // ワーカープール方式で常時最大 maxParallelImageGen 並列を維持し、
-      // 遅いリクエストが他候補の開始をブロックしないようにする。
-      var nextCursor = 0;
-      final workerCount = total < AiConfig.maxParallelImageGen
-          ? total
-          : AiConfig.maxParallelImageGen;
-
-      Future<void> runWorker() async {
-        while (ref.mounted) {
-          if (nextCursor >= total) {
-            return;
-          }
-          final index = targetIndices[nextCursor++];
+      await runWithConcurrencyLimit<int>(
+        items: targetIndices,
+        concurrencyLimit: AiConfig.maxParallelImageGen,
+        shouldContinue: () => ref.mounted,
+        task: (index) async {
           final ok = await generateThumbnailForCandidate(
             index,
             customPrompt: customPrompt,
@@ -516,12 +556,8 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
                   : 'サムネイル画像を生成中... ($completed / $total)',
             );
           }
-        }
-      }
-
-      await Future.wait([
-        for (var i = 0; i < workerCount; i++) runWorker(),
-      ]);
+        },
+      );
     } finally {
       if (uid != null && successCount > 0) {
         await ref
@@ -557,20 +593,15 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     final updater = ref.read(recipeImageUpdaterProvider);
     final createdIds = <String>[];
     var imageUploadFailedCount = 0;
+    var failedCount = 0;
     var completed = 0;
-    var nextCursor = 0;
     String? firstErrorMessage;
 
-    final workerCount = total < AiConfig.maxParallelRecipeSave
-        ? total
-        : AiConfig.maxParallelRecipeSave;
-
-    Future<void> runWorker() async {
-      while (ref.mounted) {
-        if (nextCursor >= total || firstErrorMessage != null) {
-          return;
-        }
-        final index = targetIndices[nextCursor++];
+    await runWithConcurrencyLimit<int>(
+      items: targetIndices,
+      concurrencyLimit: AiConfig.maxParallelRecipeSave,
+      shouldContinue: () => ref.mounted && firstErrorMessage == null,
+      task: (index) async {
         final candidate = state.candidates[index];
         try {
           final result = await updater.createRecipeWithOptionalThumbnail(
@@ -585,11 +616,13 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
             markCandidateSaved(index, result.recipeId);
           }
         } on RecipeFailure catch (e) {
+          failedCount++;
           firstErrorMessage ??= e.message;
         } catch (e, st) {
           if (kDebugMode) {
             debugPrint('saveSelectedRecipes error: $e\n$st');
           }
+          failedCount++;
           firstErrorMessage ??= 'レシピの保存に失敗しました。通信環境を確認して再試行してください。';
         } finally {
           completed++;
@@ -599,26 +632,27 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
             );
           }
         }
-      }
-    }
-
-    await Future.wait([
-      for (var i = 0; i < workerCount; i++) runWorker(),
-    ]);
+      },
+    );
 
     if (!ref.mounted) {
       return null;
     }
 
+    final displayErrorMessage = failedCount > 1 && firstErrorMessage != null
+        ? '$firstErrorMessage（失敗: $failedCount件）'
+        : firstErrorMessage;
+
     state = state.copyWith(
       isSaving: false,
       statusMessage: null,
-      errorMessage: firstErrorMessage,
+      errorMessage: displayErrorMessage,
     );
     return BookImportSaveResult(
       createdIds: createdIds,
       imageUploadFailedCount: imageUploadFailedCount,
-      errorMessage: firstErrorMessage,
+      failedCount: failedCount,
+      errorMessage: displayErrorMessage,
     );
   }
 

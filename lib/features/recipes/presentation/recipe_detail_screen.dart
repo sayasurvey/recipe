@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_image_gen_sheet.dart';
@@ -464,7 +465,7 @@ class _RecipeDetailBody extends StatelessWidget {
   }
 
   Widget _buildHeroPlaceholder(ColorScheme colorScheme) {
-    final hasImage = recipe.imageUrl != null && recipe.imageUrl!.isNotEmpty;
+    final hasImage = isSafeImageUrl(recipe.imageUrl);
     return ClipRRect(
       borderRadius: BorderRadius.circular(18),
       child: SizedBox(

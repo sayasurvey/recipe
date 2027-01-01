@@ -51,6 +51,105 @@ class _PassThroughCompressor implements RecipeImageCompressor {
   }
 }
 
+class _FixedOutputCompressor implements RecipeImageCompressor {
+  const _FixedOutputCompressor(this.output);
+  final CompressedImageData output;
+
+  @override
+  Future<CompressedImageData> compressForUpload({
+    required Uint8List bytes,
+    required String mimeType,
+  }) async {
+    return output;
+  }
+}
+
+/// テスト用の最小 JPEG（SOF0）バイト列を生成する。
+Uint8List _buildJpegWithSof0({
+  required int width,
+  required int height,
+  int? exifOrientation,
+}) {
+  final bytes = <int>[0xFF, 0xD8]; // SOI
+  if (exifOrientation != null) {
+    // APP1 (EXIF, little-endian, 1 IFD0 entry: Orientation tag 0x0112)
+    final app1Payload = <int>[
+      0x45, 0x78, 0x69, 0x66, 0x00, 0x00, // Exif\0\0
+      0x49, 0x49, // Little-endian ('II')
+      0x2A, 0x00, // TIFF magic
+      0x08, 0x00, 0x00, 0x00, // IFD0 offset = 8
+      0x01, 0x00, // Entry count = 1
+      0x12, 0x01, // Tag: Orientation (0x0112)
+      0x03, 0x00, // Type: SHORT (3)
+      0x01, 0x00, 0x00, 0x00, // Count = 1
+      exifOrientation & 0xFF, (exifOrientation >> 8) & 0xFF, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, // Next IFD offset = 0
+    ];
+    final segLen = app1Payload.length + 2;
+    bytes.addAll([0xFF, 0xE1, (segLen >> 8) & 0xFF, segLen & 0xFF]);
+    bytes.addAll(app1Payload);
+  }
+  // SOF0 marker
+  bytes.addAll([
+    0xFF, 0xC0,
+    0x00, 0x11, // length = 17
+    0x08, // precision
+    (height >> 8) & 0xFF, height & 0xFF,
+    (width >> 8) & 0xFF, width & 0xFF,
+    0x03, // components
+    0x01, 0x11, 0x00,
+    0x02, 0x11, 0x01,
+    0x03, 0x11, 0x01,
+  ]);
+  return Uint8List.fromList(bytes);
+}
+
+/// テスト用の最小 WebP VP8X バイト列を生成する。
+Uint8List _buildWebpVp8x({required int width, required int height}) {
+  final w = width - 1;
+  final h = height - 1;
+  final bytes = Uint8List(30);
+  bytes.setRange(0, 4, [0x52, 0x49, 0x46, 0x46]); // RIFF
+  bytes.setRange(8, 12, [0x57, 0x45, 0x42, 0x50]); // WEBP
+  bytes.setRange(12, 16, [0x56, 0x50, 0x38, 0x58]); // VP8X
+  bytes[24] = w & 0xFF;
+  bytes[25] = (w >> 8) & 0xFF;
+  bytes[26] = (w >> 16) & 0xFF;
+  bytes[27] = h & 0xFF;
+  bytes[28] = (h >> 8) & 0xFF;
+  bytes[29] = (h >> 16) & 0xFF;
+  return bytes;
+}
+
+/// テスト用の最小 WebP VP8L バイト列を生成する。
+Uint8List _buildWebpVp8l({required int width, required int height}) {
+  final w = width - 1;
+  final h = height - 1;
+  final bytes = Uint8List(30);
+  bytes.setRange(0, 4, [0x52, 0x49, 0x46, 0x46]); // RIFF
+  bytes.setRange(8, 12, [0x57, 0x45, 0x42, 0x50]); // WEBP
+  bytes.setRange(12, 16, [0x56, 0x50, 0x38, 0x4C]); // VP8L
+  bytes[20] = 0x2F;
+  bytes[21] = w & 0xFF;
+  bytes[22] = ((w >> 8) & 0x3F) | ((h & 0x03) << 6);
+  bytes[23] = (h >> 2) & 0xFF;
+  bytes[24] = (h >> 10) & 0x0F;
+  return bytes;
+}
+
+/// テスト用の最小 WebP VP8 (lossy) バイト列を生成する。
+Uint8List _buildWebpVp8({required int width, required int height}) {
+  final bytes = Uint8List(30);
+  bytes.setRange(0, 4, [0x52, 0x49, 0x46, 0x46]); // RIFF
+  bytes.setRange(8, 12, [0x57, 0x45, 0x42, 0x50]); // WEBP
+  bytes.setRange(12, 16, [0x56, 0x50, 0x38, 0x20]); // VP8 
+  bytes[26] = width & 0xFF;
+  bytes[27] = (width >> 8) & 0xFF;
+  bytes[28] = height & 0xFF;
+  bytes[29] = (height >> 8) & 0xFF;
+  return bytes;
+}
+
 void main() {
   group('recipe_image_utils', () {
     test('inferImageMimeType は reportedMimeType を優先し拡張子にフォールバックする', () {
@@ -150,6 +249,146 @@ void main() {
       expect(photo.bytes, _validPngBytes);
       expect(photo.mimeType, 'image/png');
       expect(photo.fileName, file.name);
+    });
+
+    test('readImageDimensions は JPEG SOF0 と EXIF Orientation 回転を正しく解釈する', () {
+      final normalJpeg = _buildJpegWithSof0(width: 1600, height: 1200);
+      final normalDims = readImageDimensions(normalJpeg);
+      expect(normalDims, isNotNull);
+      expect(normalDims!.width, 1600);
+      expect(normalDims.height, 1200);
+
+      // Orientation 6 (90°回転): 幅・高さが入れ替わる
+      final rotatedJpeg = _buildJpegWithSof0(
+        width: 1600,
+        height: 1200,
+        exifOrientation: 6,
+      );
+      final rotatedDims = readImageDimensions(rotatedJpeg);
+      expect(rotatedDims, isNotNull);
+      expect(rotatedDims!.width, 1200);
+      expect(rotatedDims.height, 1600);
+
+      // 破損 / 途中切れ JPEG は null を返す
+      expect(readImageDimensions(_validJpegHeader), isNull);
+      expect(
+        readImageDimensions(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xC0, 0x00])),
+        isNull,
+      );
+    });
+
+    test('readImageDimensions は WebP VP8X / VP8L / VP8 および不正データを正しく処理する', () {
+      final vp8x = readImageDimensions(_buildWebpVp8x(width: 1024, height: 768));
+      expect(vp8x, isNotNull);
+      expect(vp8x!.width, 1024);
+      expect(vp8x.height, 768);
+
+      final vp8l = readImageDimensions(_buildWebpVp8l(width: 640, height: 480));
+      expect(vp8l, isNotNull);
+      expect(vp8l!.width, 640);
+      expect(vp8l.height, 480);
+
+      final vp8 = readImageDimensions(_buildWebpVp8(width: 800, height: 600));
+      expect(vp8, isNotNull);
+      expect(vp8!.width, 800);
+      expect(vp8.height, 600);
+
+      // 長さ不足・未知チャンク
+      expect(readImageDimensions(_validWebpHeader), isNull);
+      final unknownChunk = Uint8List.fromList(_buildWebpVp8(width: 1, height: 1))
+        ..setRange(12, 16, [0x58, 0x58, 0x58, 0x58]);
+      expect(readImageDimensions(unknownChunk), isNull);
+    });
+
+    test('FlutterImageCompressor は縮小成功時に image/jpeg を返し、例外や空・不明サイズも安全に処理する', () async {
+      // 圧縮成功（サイズ縮小）
+      final shrinkingCompressor = FlutterImageCompressor(
+        compressFn: (bytes, {
+          required minWidth,
+          required minHeight,
+          required quality,
+          required format,
+        }) async {
+          return _validJpegHeader;
+        },
+      );
+      final shrunk = await shrinkingCompressor.compressForUpload(
+        bytes: _validPngBytes,
+        mimeType: 'image/png',
+      );
+      expect(shrunk.bytes, _validJpegHeader);
+      expect(shrunk.mimeType, 'image/jpeg');
+
+      // 例外発生時は元データへフォールバック
+      final failingCompressor = FlutterImageCompressor(
+        compressFn: (bytes, {
+          required minWidth,
+          required minHeight,
+          required quality,
+          required format,
+        }) async {
+          throw Exception('compress failed');
+        },
+      );
+      final fallback = await failingCompressor.compressForUpload(
+        bytes: _validPngBytes,
+        mimeType: 'image/png',
+      );
+      expect(fallback.bytes, _validPngBytes);
+      expect(fallback.mimeType, 'image/png');
+
+      // 空バイトは圧縮関数を呼ばずにそのまま返す
+      var called = false;
+      final emptyCheckCompressor = FlutterImageCompressor(
+        compressFn: (bytes, {
+          required minWidth,
+          required minHeight,
+          required quality,
+          required format,
+        }) async {
+          called = true;
+          return bytes;
+        },
+      );
+      final emptyResult = await emptyCheckCompressor.compressForUpload(
+        bytes: Uint8List(0),
+        mimeType: 'image/png',
+      );
+      expect(called, isFalse);
+      expect(emptyResult.bytes, isEmpty);
+
+      // readImageDimensions が null の場合はデフォルト目標サイズ 1024x1024 を渡す
+      int? defaultWidth;
+      int? defaultHeight;
+      final unknownDimCompressor = FlutterImageCompressor(
+        compressFn: (bytes, {
+          required minWidth,
+          required minHeight,
+          required quality,
+          required format,
+        }) async {
+          defaultWidth = minWidth;
+          defaultHeight = minHeight;
+          return bytes;
+        },
+      );
+      await unknownDimCompressor.compressForUpload(
+        bytes: _validJpegHeader,
+        mimeType: 'image/jpeg',
+      );
+      expect(defaultWidth, AiConfig.uploadImageMaxDimension);
+      expect(defaultHeight, AiConfig.uploadImageMaxDimension);
+    });
+
+    test('isSafeImageUrl は https:// かつホストありの URL のみ許可する', () {
+      expect(isSafeImageUrl('https://example.com/image.jpg'), isTrue);
+      expect(isSafeImageUrl('  https://firebasestorage.googleapis.com/a.png  '), isTrue);
+      expect(isSafeImageUrl('http://example.com/image.jpg'), isFalse);
+      expect(isSafeImageUrl('javascript:alert(1)'), isFalse);
+      expect(isSafeImageUrl('/relative/path.png'), isFalse);
+      expect(isSafeImageUrl('https://'), isFalse);
+      expect(isSafeImageUrl(''), isFalse);
+      expect(isSafeImageUrl(null), isFalse);
     });
   });
 
@@ -305,13 +544,146 @@ void main() {
         contains('アップロードに失敗'),
       );
     });
+
+    test('putData / getDownloadURL の例外は RecipeFailure に変換される', () async {
+      final putDataFirebaseErr = FirebaseRecipeImageStorage(
+        storage: _FakeFirebaseStorage(
+          putDataError: FirebaseException(
+            plugin: 'firebase_storage',
+            code: 'permission-denied',
+          ),
+        ),
+        compressor: _PassThroughCompressor(),
+      );
+      await expectLater(
+        putDataFirebaseErr.uploadRecipeImage(
+          uid: 'u1',
+          recipeId: 'r1',
+          bytes: _validPngBytes,
+          mimeType: 'image/png',
+        ),
+        throwsA(
+          isA<RecipeFailure>().having((e) => e.message, 'message', contains('保存権限')),
+        ),
+      );
+
+      final genericErr = FirebaseRecipeImageStorage(
+        storage: _FakeFirebaseStorage(
+          getDownloadUrlError: Exception('network down'),
+        ),
+        compressor: _PassThroughCompressor(),
+      );
+      await expectLater(
+        genericErr.uploadRecipeImage(
+          uid: 'u1',
+          recipeId: 'r1',
+          bytes: _validPngBytes,
+          mimeType: 'image/png',
+        ),
+        throwsA(isA<RecipeFailure>()),
+      );
+    });
+
+    test('圧縮後に5MB以上またはマジックバイト不正になった場合は RecipeFailure を投げる', () async {
+      final oversizedCompressed = Uint8List(AiConfig.maxUploadImageBytes)
+        ..setRange(0, _validJpegHeader.length, _validJpegHeader);
+      final oversizedStorage = FirebaseRecipeImageStorage(
+        storage: _FakeFirebaseStorage(),
+        compressor: _FixedOutputCompressor(
+          CompressedImageData(
+            bytes: oversizedCompressed,
+            mimeType: 'image/jpeg',
+          ),
+        ),
+      );
+      await expectLater(
+        oversizedStorage.uploadRecipeImage(
+          uid: 'u1',
+          recipeId: 'r1',
+          bytes: _validPngBytes,
+          mimeType: 'image/png',
+        ),
+        throwsA(
+          isA<RecipeFailure>().having((e) => e.message, 'message', contains('5MB')),
+        ),
+      );
+
+      final invalidMagicStorage = FirebaseRecipeImageStorage(
+        storage: _FakeFirebaseStorage(),
+        compressor: _FixedOutputCompressor(
+          CompressedImageData(
+            bytes: Uint8List.fromList([0x00, 0x01, 0x02, 0x03]),
+            mimeType: 'image/jpeg',
+          ),
+        ),
+      );
+      await expectLater(
+        invalidMagicStorage.uploadRecipeImage(
+          uid: 'u1',
+          recipeId: 'r1',
+          bytes: _validPngBytes,
+          mimeType: 'image/png',
+        ),
+        throwsA(
+          isA<RecipeFailure>().having((e) => e.message, 'message', contains('形式')),
+        ),
+      );
+    });
+
+    test('deleteByPath は正常削除および object-not-found / その他 FirebaseException を安全に処理する', () async {
+      final fakeStorage = _FakeFirebaseStorage();
+      final storage = FirebaseRecipeImageStorage(
+        storage: fakeStorage,
+        compressor: _PassThroughCompressor(),
+      );
+      await storage.deleteByPath('users/u1/recipes/r1.jpg', ownerUid: 'u1');
+      expect(fakeStorage.deletedPaths, ['users/u1/recipes/r1.jpg']);
+
+      final notFoundStorage = FirebaseRecipeImageStorage(
+        storage: _FakeFirebaseStorage(
+          deleteError: FirebaseException(
+            plugin: 'firebase_storage',
+            code: 'object-not-found',
+          ),
+        ),
+        compressor: _PassThroughCompressor(),
+      );
+      await expectLater(
+        notFoundStorage.deleteByPath('users/u1/recipes/missing.jpg', ownerUid: 'u1'),
+        completes,
+      );
+
+      final deniedStorage = FirebaseRecipeImageStorage(
+        storage: _FakeFirebaseStorage(
+          deleteError: FirebaseException(
+            plugin: 'firebase_storage',
+            code: 'permission-denied',
+          ),
+        ),
+        compressor: _PassThroughCompressor(),
+      );
+      await expectLater(
+        deniedStorage.deleteByPath('users/u1/recipes/denied.jpg', ownerUid: 'u1'),
+        completes,
+      );
+    });
   });
 }
 
 class _FakeFirebaseStorage implements FirebaseStorage {
+  _FakeFirebaseStorage({
+    this.putDataError,
+    this.getDownloadUrlError,
+    this.deleteError,
+  });
+
+  final Object? putDataError;
+  final Object? getDownloadUrlError;
+  final Object? deleteError;
   bool refCalled = false;
   String? lastPath;
   SettableMetadata? lastMetadata;
+  final List<String> deletedPaths = [];
 
   @override
   Reference ref([String? path]) {
@@ -332,12 +704,28 @@ class _FakeReference implements Reference {
 
   @override
   UploadTask putData(Uint8List data, [SettableMetadata? metadata]) {
+    if (_storage.putDataError != null) {
+      throw _storage.putDataError!;
+    }
     _storage.lastMetadata = metadata;
     return _FakeUploadTask();
   }
 
   @override
-  Future<String> getDownloadURL() async => 'https://example.com/$_path';
+  Future<String> getDownloadURL() async {
+    if (_storage.getDownloadUrlError != null) {
+      throw _storage.getDownloadUrlError!;
+    }
+    return 'https://example.com/$_path';
+  }
+
+  @override
+  Future<void> delete() async {
+    if (_storage.deleteError != null) {
+      throw _storage.deleteError!;
+    }
+    _storage.deletedPaths.add(_path);
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

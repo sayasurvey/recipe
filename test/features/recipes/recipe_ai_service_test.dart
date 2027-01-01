@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:firebase_ai/firebase_ai.dart';
@@ -164,11 +165,202 @@ void main() {
   });
 
   group('FirebaseRecipeAiService.extractRecipesFromBookPhotos', () {
+    final validPng = Uint8List.fromList([
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+      0x00, 0x00, 0x00, 0x0D,
+    ]);
+
     test('写真が0枚の場合は RecipeAiFailure を投げる', () {
       final service = FirebaseRecipeAiService();
       expect(
         () => service.extractRecipesFromBookPhotos(const []),
         throwsA(isA<RecipeAiFailure>()),
+      );
+    });
+
+    test('写真枚数超過・空バイト・5MB超過・不正マジックバイトをサービス層で拒否する', () async {
+      final service = FirebaseRecipeAiService();
+      final validPhoto = RecipePhotoInput(bytes: validPng, mimeType: 'image/png');
+
+      await expectLater(
+        service.extractRecipesFromBookPhotos(
+          List.filled(AiConfig.maxBookPhotosPerRequest + 1, validPhoto),
+        ),
+        throwsA(
+          isA<RecipeAiFailure>().having((e) => e.message, 'message', contains('最大')),
+        ),
+      );
+      await expectLater(
+        service.extractRecipesFromBookPhotos([
+          RecipePhotoInput(bytes: Uint8List(0)),
+        ]),
+        throwsA(
+          isA<RecipeAiFailure>().having((e) => e.message, 'message', contains('空')),
+        ),
+      );
+      final oversized = Uint8List(AiConfig.maxUploadImageBytes)
+        ..setRange(0, validPng.length, validPng);
+      await expectLater(
+        service.extractRecipesFromBookPhotos([
+          RecipePhotoInput(bytes: oversized, mimeType: 'image/png'),
+        ]),
+        throwsA(
+          isA<RecipeAiFailure>().having((e) => e.message, 'message', contains('5MB')),
+        ),
+      );
+      await expectLater(
+        service.extractRecipesFromBookPhotos([
+          RecipePhotoInput(
+            bytes: Uint8List.fromList([0x3C, 0x73, 0x76, 0x67]), // <svg
+            mimeType: 'image/jpeg',
+          ),
+        ]),
+        throwsA(
+          isA<RecipeAiFailure>().having((e) => e.message, 'message', contains('形式')),
+        ),
+      );
+    });
+
+    test('正常応答をパースし、タイムアウト・空応答・FirebaseAIExceptionを適切に変換する', () async {
+      final validPhoto = RecipePhotoInput(bytes: validPng, mimeType: 'image/png');
+
+      final okService = FirebaseRecipeAiService(
+        extractGenerateContent: (_) async => GenerateContentResponse([
+          Candidate(
+            Content('model', const [
+              TextPart(
+                '{"recipes":[{"title":"テスト料理","ingredients":[{"name":"塩","amount":"少々"}],"steps":[{"instruction":"混ぜる"}]}]}',
+              ),
+            ]),
+            null,
+            null,
+            null,
+            null,
+          ),
+        ], null),
+      );
+      final parsed = await okService.extractRecipesFromBookPhotos([validPhoto]);
+      expect(parsed, hasLength(1));
+      expect(parsed.first.recipe.title, 'テスト料理');
+
+      final emptyService = FirebaseRecipeAiService(
+        extractGenerateContent: (_) async => GenerateContentResponse([
+          Candidate(
+            Content('model', const [TextPart('   ')]),
+            null,
+            null,
+            null,
+            null,
+          ),
+        ], null),
+      );
+      await expectLater(
+        emptyService.extractRecipesFromBookPhotos([validPhoto]),
+        throwsA(
+          isA<RecipeAiFailure>().having((e) => e.message, 'message', contains('抽出結果')),
+        ),
+      );
+
+      final timeoutService = FirebaseRecipeAiService(
+        extractGenerateContent: (_) async =>
+            throw TimeoutException('timed out'),
+      );
+      await expectLater(
+        timeoutService.extractRecipesFromBookPhotos([validPhoto]),
+        throwsA(
+          isA<RecipeAiFailure>().having((e) => e.message, 'message', contains('タイムアウト')),
+        ),
+      );
+
+      final aiErrorService = FirebaseRecipeAiService(
+        extractGenerateContent: (_) async =>
+            throw FirebaseAIException('RESOURCE_EXHAUSTED: quota exceeded'),
+      );
+      await expectLater(
+        aiErrorService.extractRecipesFromBookPhotos([validPhoto]),
+        throwsA(
+          isA<RecipeAiFailure>().having((e) => e.message, 'message', contains('利用上限')),
+        ),
+      );
+    });
+  });
+
+  group('FirebaseRecipeAiService.generateRecipeThumbnail', () {
+    const recipe = Recipe(id: 'r1', title: 'テストカレー');
+    final validPng = Uint8List.fromList([
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+      0x00, 0x00, 0x00, 0x0D,
+    ]);
+
+    test('参照写真のマジックバイト不正を拒否する', () async {
+      final service = FirebaseRecipeAiService();
+      await expectLater(
+        service.generateRecipeThumbnail(
+          recipe: recipe,
+          referencePhotos: [
+            RecipePhotoInput(
+              bytes: Uint8List.fromList([0x01, 0x02, 0x03]),
+              mimeType: 'image/jpeg',
+            ),
+          ],
+        ),
+        throwsA(
+          isA<RecipeAiFailure>().having((e) => e.message, 'message', contains('形式')),
+        ),
+      );
+    });
+
+    test('正常応答・タイムアウト・空応答・FirebaseAIExceptionを適切に処理する', () async {
+      final okService = FirebaseRecipeAiService(
+        imageGenerateContent: (_) async => GenerateContentResponse([
+          Candidate(
+            Content('model', [InlineDataPart('image/png', validPng)]),
+            null,
+            null,
+            null,
+            null,
+          ),
+        ], null),
+      );
+      final image = await okService.generateRecipeThumbnail(
+        recipe: recipe,
+        referencePhotos: [RecipePhotoInput(bytes: validPng, mimeType: 'image/png')],
+      );
+      expect(image.bytes, validPng);
+      expect(image.mimeType, 'image/png');
+
+      final timeoutService = FirebaseRecipeAiService(
+        imageGenerateContent: (_) async =>
+            throw TimeoutException('image timeout'),
+      );
+      await expectLater(
+        timeoutService.generateRecipeThumbnail(recipe: recipe),
+        throwsA(
+          isA<RecipeAiFailure>().having((e) => e.message, 'message', contains('タイムアウト')),
+        ),
+      );
+
+      final emptyService = FirebaseRecipeAiService(
+        imageGenerateContent: (_) async => GenerateContentResponse([
+          Candidate(Content('model', const [TextPart('none')]), null, null, null, null),
+        ], null),
+      );
+      await expectLater(
+        emptyService.generateRecipeThumbnail(recipe: recipe),
+        throwsA(
+          isA<RecipeAiFailure>().having((e) => e.message, 'message', contains('生成できません')),
+        ),
+      );
+
+      final aiErrorService = FirebaseRecipeAiService(
+        imageGenerateContent: (_) async =>
+            throw FirebaseAIException('App Check permission denied'),
+      );
+      await expectLater(
+        aiErrorService.generateRecipeThumbnail(recipe: recipe),
+        throwsA(
+          isA<RecipeAiFailure>().having((e) => e.message, 'message', contains('アクセス権限')),
+        ),
       );
     });
   });

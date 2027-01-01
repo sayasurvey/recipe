@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -100,11 +101,15 @@ class _RecordingAiUsageTracker implements AiUsageTracker {
 class _FakeRecipeImageUpdater extends Fake implements RecipeImageUpdater {
   _FakeRecipeImageUpdater({
     this.failOnCallIndex,
+    this.failAll = false,
     this.thumbnailUploadFailed = false,
+    this.attachThumbnailError,
   });
 
   final int? failOnCallIndex;
+  final bool failAll;
   final bool thumbnailUploadFailed;
+  final Object? attachThumbnailError;
   int callCount = 0;
   int savedThumbnailCallCount = 0;
   final List<String> createdTitles = [];
@@ -118,6 +123,9 @@ class _FakeRecipeImageUpdater extends Fake implements RecipeImageUpdater {
     required String prompt,
   }) async {
     savedThumbnailCallCount++;
+    if (attachThumbnailError != null) {
+      throw attachThumbnailError!;
+    }
     attachedRecipeIds.add(recipe.id);
     return UploadedRecipeImage(
       downloadUrl: 'https://example.com/${recipe.id}.png',
@@ -131,7 +139,7 @@ class _FakeRecipeImageUpdater extends Fake implements RecipeImageUpdater {
     GeneratedRecipeImage? thumbnail,
   }) async {
     callCount++;
-    if (failOnCallIndex != null && callCount == failOnCallIndex) {
+    if (failAll || (failOnCallIndex != null && callCount == failOnCallIndex)) {
       throw const RecipeFailure('保存中にエラーが発生しました。');
     }
     createdTitles.add(recipe.title);
@@ -763,4 +771,156 @@ void main() {
     expect(fakeAi.extractCallCount, 1);
     expect(find.text('選択したレシピを登録（1件）'), findsOneWidget);
   });
+
+  testWidgets('全件保存失敗時は画面遷移せずエラーメッセージを表示する', (tester) async {
+    final fakeAi = _FakeRecipeAiService();
+    final updater = _FakeRecipeImageUpdater(failAll: true);
+
+    await tester.pumpWidget(
+      _buildTestApp(aiService: fakeAi, imageUpdater: updater),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('写真を選択'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AIでレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('選択したレシピを登録（2件）'));
+    await tester.pumpAndSettle();
+
+    // 詳細・ホームへ遷移せず取り込み画面に留まり、失敗件数が含まれる
+    expect(find.text('レシピ本から取り込み'), findsOneWidget);
+    expect(find.textContaining('保存中にエラーが発生しました。'), findsOneWidget);
+    expect(find.textContaining('失敗: 2件'), findsOneWidget);
+  });
+
+  testWidgets('フォーム保存後のサムネ自動引き継ぎが失敗した際にスナックバーを表示する', (tester) async {
+    final fakeAi = _FakeRecipeAiService(singleRecipe: true);
+    final updater = _FakeRecipeImageUpdater(
+      attachThumbnailError: const RecipeFailure('画像保存エラー'),
+    );
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        aiService: fakeAi,
+        imageUpdater: updater,
+        formReturnRecipeId: 'manual_202',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('写真を選択'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AIでレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('サムネを生成'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('サムネを生成'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('サムネを生成'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('フォームで編集'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('フォームで編集'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('フォームで編集'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('フォーム保存完了'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('レシピを登録しましたが、画像保存エラー'), findsOneWidget);
+  });
+
+  test('runWithConcurrencyLimit は同時並列数上限を守り全件を処理する', () async {
+    var active = 0;
+    var maxObserved = 0;
+    final processed = <int>[];
+
+    await runWithConcurrencyLimit<int>(
+      items: const [1, 2, 3, 4, 5],
+      concurrencyLimit: AiConfig.maxParallelImageGen,
+      task: (item) async {
+        active++;
+        if (active > maxObserved) {
+          maxObserved = active;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        processed.add(item);
+        active--;
+      },
+    );
+
+    expect(maxObserved, lessThanOrEqualTo(AiConfig.maxParallelImageGen));
+    expect(processed, hasLength(5));
+  });
+
+  testWidgets('isBusy 中は抽出・一括生成・保存の二重操作を防止する', (tester) async {
+    final extractCompleter = Completer<List<ExtractedBookRecipe>>();
+    final slowAi = _DelayedExtractAiService(extractCompleter);
+
+    final container = ProviderContainer(
+      overrides: [
+        authStateChangesProvider.overrideWith((ref) => Stream.value(_FakeUser())),
+        imagePickerProvider.overrideWithValue(_FakeImagePicker()),
+        recipeAiServiceProvider.overrideWithValue(slowAi),
+        aiUsageTrackerProvider.overrideWithValue(_RecordingAiUsageTracker()),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final controller = container.read(bookRecipeImportControllerProvider.notifier);
+    await controller.pickGalleryPhotos();
+
+    final firstCall = controller.extractRecipes(bookTitleHint: '', bookPageHint: '');
+    final secondCall = controller.extractRecipes(bookTitleHint: '', bookPageHint: '');
+    expect(slowAi.extractCallCount, 1);
+    expect(container.read(bookRecipeImportControllerProvider).isBusy, isTrue);
+
+    extractCompleter.complete(const [
+      ExtractedBookRecipe(recipe: Recipe(id: '', title: '遅延レシピ')),
+    ]);
+    await Future.wait([firstCall, secondCall]);
+
+    expect(slowAi.extractCallCount, 1);
+    expect(container.read(bookRecipeImportControllerProvider).isBusy, isFalse);
+  });
+}
+
+class _DelayedExtractAiService implements RecipeAiService {
+  _DelayedExtractAiService(this.completer);
+
+  final Completer<List<ExtractedBookRecipe>> completer;
+  int extractCallCount = 0;
+
+  @override
+  Future<List<ExtractedBookRecipe>> extractRecipesFromBookPhotos(
+    List<RecipePhotoInput> photos, {
+    String? bookTitleHint,
+    String? bookPageHint,
+  }) {
+    extractCallCount++;
+    return completer.future;
+  }
+
+  @override
+  Future<GeneratedRecipeImage> generateRecipeThumbnail({
+    required Recipe recipe,
+    List<RecipePhotoInput> referencePhotos = const [],
+    String? description,
+    String? visualHint,
+    RecipeImageStyle style = RecipeImageStyle.naturalPhoto,
+    String? customPrompt,
+  }) {
+    throw UnimplementedError();
+  }
 }

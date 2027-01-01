@@ -1,6 +1,5 @@
-import 'dart:typed_data';
-
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
@@ -132,6 +131,10 @@ class FirebaseRecipeImageStorage implements RecipeImageStorage {
         return;
       }
       // 古いサムネイル削除失敗は致命的ではないため握りつぶす
+      // TODO(observability): Crashlytics 導入後は非致命的エラーとして記録する
+      if (kDebugMode) {
+        debugPrint('deleteByPath failed ($trimmedPath): $e');
+      }
     }
   }
 

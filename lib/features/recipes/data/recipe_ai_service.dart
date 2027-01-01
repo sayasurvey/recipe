@@ -4,6 +4,7 @@ import 'package:firebase_ai/firebase_ai.dart';
 import 'package:flutter/foundation.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_parser.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 
 /// AI 処理時に発生するユーザー向けエラー。
@@ -83,17 +84,25 @@ abstract interface class RecipeAiService {
   });
 }
 
+/// テスト時に [GenerativeModel.generateContent] を差し替えるコールバック型。
+typedef GenerateContentFn =
+    Future<GenerateContentResponse> Function(Iterable<Content> content);
+
 /// Firebase AI Logic（Vertex AI / Agent Platform）を用いた [RecipeAiService] 実装。
 class FirebaseRecipeAiService implements RecipeAiService {
   FirebaseRecipeAiService({
     this.firebaseAi,
     this.extractModelName = AiConfig.extractModelName,
     this.imageGenModelName = AiConfig.imageGenModelName,
+    @visibleForTesting this.extractGenerateContent,
+    @visibleForTesting this.imageGenerateContent,
   });
 
   final FirebaseAI? firebaseAi;
   final String extractModelName;
   final String imageGenModelName;
+  final GenerateContentFn? extractGenerateContent;
+  final GenerateContentFn? imageGenerateContent;
 
   GenerativeModel? _cachedExtractModel;
   GenerativeModel? _cachedImageGenModel;
@@ -140,6 +149,15 @@ class FirebaseRecipeAiService implements RecipeAiService {
     if (photos.isEmpty) {
       throw const RecipeAiFailure('レシピ本の写真を1枚以上選択してください。');
     }
+    if (photos.length > AiConfig.maxBookPhotosPerRequest) {
+      throw const RecipeAiFailure(
+        '写真は最大${AiConfig.maxBookPhotosPerRequest}枚まで指定できます。',
+      );
+    }
+
+    final validatedParts = <InlineDataPart>[
+      for (final photo in photos) _validateAiInputPhoto(photo),
+    ];
 
     final safeBookTitle = truncateNullableText(
       bookTitleHint,
@@ -157,13 +175,14 @@ class FirebaseRecipeAiService implements RecipeAiService {
           bookPageHint: safeBookPage,
         ),
       ),
-      for (final photo in photos) InlineDataPart(photo.mimeType, photo.bytes),
+      ...validatedParts,
     ];
 
     try {
-      final response = await _extractModel
-          .generateContent([Content.multi(parts)])
-          .timeout(AiConfig.extractTimeout);
+      final generate = extractGenerateContent ?? _extractModel.generateContent;
+      final response = await generate([
+        Content.multi(parts),
+      ]).timeout(AiConfig.extractTimeout);
       final responseText = response.text;
       if (responseText == null || responseText.trim().isEmpty) {
         throw const RecipeAiFailure('AIから抽出結果が返されませんでした。写真を確認して再試行してください。');
@@ -202,9 +221,16 @@ class FirebaseRecipeAiService implements RecipeAiService {
     RecipeImageStyle style = RecipeImageStyle.naturalPhoto,
     String? customPrompt,
   }) async {
+    final validatedReferenceParts = <InlineDataPart>[
+      for (final photo in referencePhotos.take(
+        AiConfig.maxReferencePhotosForImageGen,
+      ))
+        _validateAiInputPhoto(photo),
+    ];
+
     final prompt = buildThumbnailPrompt(
       recipe: recipe,
-      hasReferencePhoto: referencePhotos.isNotEmpty,
+      hasReferencePhoto: validatedReferenceParts.isNotEmpty,
       description: description,
       visualHint: visualHint,
       style: style,
@@ -213,16 +239,14 @@ class FirebaseRecipeAiService implements RecipeAiService {
 
     final parts = <Part>[
       TextPart(prompt),
-      for (final photo in referencePhotos.take(
-        AiConfig.maxReferencePhotosForImageGen,
-      ))
-        InlineDataPart(photo.mimeType, photo.bytes),
+      ...validatedReferenceParts,
     ];
 
     try {
-      final response = await _imageGenModel
-          .generateContent([Content.multi(parts)])
-          .timeout(AiConfig.imageGenTimeout);
+      final generate = imageGenerateContent ?? _imageGenModel.generateContent;
+      final response = await generate([
+        Content.multi(parts),
+      ]).timeout(AiConfig.imageGenTimeout);
       return extractGeneratedImage(response, prompt: prompt);
     } on RecipeAiFailure {
       rethrow;
@@ -242,6 +266,21 @@ class FirebaseRecipeAiService implements RecipeAiService {
         'サムネイル画像の生成に失敗しました。通信環境を確認して再試行してください。$detail',
       );
     }
+  }
+
+  /// AI へ渡す入力画像を検証し、マジックバイトで判定した安全な MIME タイプで [InlineDataPart] を返す。
+  static InlineDataPart _validateAiInputPhoto(RecipePhotoInput photo) {
+    if (photo.bytes.isEmpty) {
+      throw const RecipeAiFailure('画像データが空です。別の写真を選択してください。');
+    }
+    if (photo.bytes.length >= AiConfig.maxUploadImageBytes) {
+      throw const RecipeAiFailure('画像サイズが大きすぎます（5MB未満の写真を使用してください）。');
+    }
+    final detectedMime = detectImageMimeTypeFromBytes(photo.bytes);
+    if (detectedMime == null) {
+      throw const RecipeAiFailure('対応していない画像形式です（JPEG / PNG / WebP のみ）。');
+    }
+    return InlineDataPart(detectedMime, photo.bytes);
   }
 
   /// 生成レスポンスから最初の画像データを抽出する。

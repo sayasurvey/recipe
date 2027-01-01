@@ -94,7 +94,7 @@ class _BookRecipeImportScreenState
         ? '${result.createdIds.length}件登録しました（一部サムネ画像の保存に失敗しました）。'
         : '${result.createdIds.length}件のレシピを登録しました。';
     final message = result.hadError
-        ? '$baseMessage 未登録のレシピは再試行できます。'
+        ? '$baseMessage 未登録のレシピ（${result.failedCount > 0 ? '${result.failedCount}件失敗' : '一部未完了'}）は再試行できます。'
         : baseMessage;
     _showSnackBar(message);
 
@@ -418,8 +418,13 @@ class _CandidateCardContainer extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final candidate = ref.watch(
-      bookRecipeImportControllerProvider.select((s) => s.candidates[index]),
+      bookRecipeImportControllerProvider.select(
+        (s) => index < s.candidates.length ? s.candidates[index] : null,
+      ),
     );
+    if (candidate == null) {
+      return const SizedBox.shrink();
+    }
     final isBusy = ref.watch(
       bookRecipeImportControllerProvider.select((s) => s.isBusy),
     );

@@ -71,15 +71,45 @@ abstract interface class RecipeImageCompressor {
   });
 }
 
+/// URL が安全な表示対象（`https://` かつホストあり）かどうかを検証する。
+bool isSafeImageUrl(String? url) {
+  if (url == null) {
+    return false;
+  }
+  final trimmed = url.trim();
+  if (trimmed.isEmpty) {
+    return false;
+  }
+  final uri = Uri.tryParse(trimmed);
+  return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
+}
+
 /// `XFile` からバイト列と安全な MIME タイプを読み取って [RecipePhotoInput] を生成する共通ヘルパー。
-Future<RecipePhotoInput> readPickedPhoto(XFile file) async {
-  final bytes = await file.readAsBytes();
+///
+/// [compressor] を指定した場合は、AI 送信前・メモリ保持前のサイズ保証のため圧縮を行う。
+Future<RecipePhotoInput> readPickedPhoto(
+  XFile file, {
+  RecipeImageCompressor? compressor,
+}) async {
+  final rawBytes = await file.readAsBytes();
+  final rawMime = inferImageMimeType(
+    file.name,
+    reportedMimeType: file.mimeType,
+  );
+  if (compressor == null) {
+    return RecipePhotoInput(
+      bytes: rawBytes,
+      mimeType: rawMime,
+      fileName: file.name,
+    );
+  }
+  final compressed = await compressor.compressForUpload(
+    bytes: rawBytes,
+    mimeType: rawMime,
+  );
   return RecipePhotoInput(
-    bytes: bytes,
-    mimeType: inferImageMimeType(
-      file.name,
-      reportedMimeType: file.mimeType,
-    ),
+    bytes: compressed.bytes,
+    mimeType: compressed.mimeType,
     fileName: file.name,
   );
 }
@@ -164,6 +194,7 @@ ImageDimensions? _readPngDimensions(Uint8List bytes) {
 
 ImageDimensions? _readJpegDimensions(Uint8List bytes) {
   var offset = 2; // SOI (FF D8) をスキップ
+  var orientation = 1;
   while (offset + 4 <= bytes.length) {
     if (bytes[offset] != 0xFF) {
       return null;
@@ -186,6 +217,17 @@ ImageDimensions? _readJpegDimensions(Uint8List bytes) {
     if (segmentLength < 2 || offset + segmentLength > bytes.length) {
       return null;
     }
+    // APP1 (EXIF) から Orientation タグを取得する（90°/270°回転の補正用）
+    if (marker == 0xE1) {
+      final parsedOrientation = _readJpegExifOrientation(
+        bytes,
+        offset + 2,
+        offset + segmentLength,
+      );
+      if (parsedOrientation != null) {
+        orientation = parsedOrientation;
+      }
+    }
     // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15
     final isSof =
         (marker >= 0xC0 && marker <= 0xC3) ||
@@ -196,11 +238,63 @@ ImageDimensions? _readJpegDimensions(Uint8List bytes) {
       final height = (bytes[offset + 3] << 8) | bytes[offset + 4];
       final width = (bytes[offset + 5] << 8) | bytes[offset + 6];
       if (width > 0 && height > 0) {
-        return ImageDimensions(width: width, height: height);
+        // Orientation 5〜8 は 90°/270° 回転のため幅・高さを入れ替える
+        final isRotated = orientation >= 5 && orientation <= 8;
+        return isRotated
+            ? ImageDimensions(width: height, height: width)
+            : ImageDimensions(width: width, height: height);
       }
       return null;
     }
     offset += segmentLength;
+  }
+  return null;
+}
+
+/// JPEG APP1 セグメント内の EXIF IFD0 から Orientation タグ（0x0112）を読み取る。
+int? _readJpegExifOrientation(Uint8List bytes, int start, int end) {
+  // 'Exif\0\0' (6 bytes) + TIFF header (8 bytes) が必要
+  if (end - start < 14) {
+    return null;
+  }
+  if (bytes[start] != 0x45 || // E
+      bytes[start + 1] != 0x78 || // x
+      bytes[start + 2] != 0x69 || // i
+      bytes[start + 3] != 0x66 || // f
+      bytes[start + 4] != 0x00 ||
+      bytes[start + 5] != 0x00) {
+    return null;
+  }
+  final tiffStart = start + 6;
+  final endian = (bytes[tiffStart] == 0x49 && bytes[tiffStart + 1] == 0x49)
+      ? Endian.little
+      : (bytes[tiffStart] == 0x4D && bytes[tiffStart + 1] == 0x4D)
+      ? Endian.big
+      : null;
+  if (endian == null) {
+    return null;
+  }
+  final data = ByteData.sublistView(bytes);
+  if (data.getUint16(tiffStart + 2, endian) != 0x002A) {
+    return null;
+  }
+  final ifdOffset = data.getUint32(tiffStart + 4, endian);
+  final ifdPos = tiffStart + ifdOffset;
+  if (ifdPos + 2 > end) {
+    return null;
+  }
+  final entryCount = data.getUint16(ifdPos, endian);
+  var entryPos = ifdPos + 2;
+  for (var i = 0; i < entryCount; i++) {
+    if (entryPos + 12 > end) {
+      return null;
+    }
+    final tag = data.getUint16(entryPos, endian);
+    if (tag == 0x0112) {
+      final value = data.getUint16(entryPos + 8, endian);
+      return (value >= 1 && value <= 8) ? value : null;
+    }
+    entryPos += 12;
   }
   return null;
 }

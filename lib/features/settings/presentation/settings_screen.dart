@@ -21,7 +21,8 @@ class SettingsScreen extends ConsumerWidget {
     ref.listenAuthError(context);
 
     final usage =
-        appUserAsync.value?.monthlyAiUsage ?? MonthlyAiUsage.currentEmpty();
+        appUserAsync.value?.monthlyAiUsage.forCurrentMonth() ??
+        MonthlyAiUsage.currentEmpty();
     final displayName = resolveUserDisplayName(firebaseUser);
     final email = firebaseUser?.email ?? '';
     final photoUrl = firebaseUser?.photoURL;

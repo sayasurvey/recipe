@@ -53,40 +53,84 @@ class FirestoreAiUsageTracker implements AiUsageTracker {
     final userRef = _firestore.collection(FirestoreCollections.users).doc(uid);
 
     try {
+      var createdInitialDoc = false;
       await _firestore.runTransaction((transaction) async {
         final snapshot = await transaction.get(userRef);
         if (!snapshot.exists) {
+          // firestore.rules の allow create は monthlyAiUsage 全カウント 0 を必須としているため、
+          // まず 0 初期化ドキュメントを作成し、直後のトランザクションでカウントを加算する。
+          // NOTE: 通常はサインイン時に AuthService が users/{uid} を作成済みのためのフォールバック。
+          // 1 回目と 2 回目の間でアプリ終了・切断が起きた場合は 0 初期化のみ残って当回分が欠落し得るが、
+          // MVP のベストエフォート記録として許容する（厳格保証は Cloud Functions 移行時に対応）。
+          transaction.set(userRef, {
+            'monthlyAiUsage': MonthlyAiUsage(yearMonth: currentYearMonth).toMap(),
+            'createdAt': FieldValue.serverTimestamp(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+          createdInitialDoc = true;
           return;
         }
         final data = snapshot.data() ?? const <String, dynamic>{};
-        final existing = MonthlyAiUsage.fromMap(
-          data['monthlyAiUsage'] as Map<String, dynamic>?,
+        final next = _computeNextUsage(
+          data['monthlyAiUsage'],
+          currentYearMonth: currentYearMonth,
+          isImageGen: isImageGen,
+          count: count,
         );
-
-        final isSameMonth = existing.yearMonth == currentYearMonth;
-        final next = isSameMonth
-            ? existing.copyWith(
-                extractCount:
-                    existing.extractCount + (isImageGen ? 0 : count),
-                imageGenCount:
-                    existing.imageGenCount + (isImageGen ? count : 0),
-              )
-            : MonthlyAiUsage(
-                yearMonth: currentYearMonth,
-                extractCount: isImageGen ? 0 : count,
-                imageGenCount: isImageGen ? count : 0,
-              );
 
         transaction.update(userRef, {
           'monthlyAiUsage': next.toMap(),
           'updatedAt': FieldValue.serverTimestamp(),
         });
       });
+
+      if (createdInitialDoc) {
+        await _firestore.runTransaction((transaction) async {
+          final snapshot = await transaction.get(userRef);
+          if (!snapshot.exists) {
+            return;
+          }
+          final data = snapshot.data() ?? const <String, dynamic>{};
+          final next = _computeNextUsage(
+            data['monthlyAiUsage'],
+            currentYearMonth: currentYearMonth,
+            isImageGen: isImageGen,
+            count: count,
+          );
+          transaction.update(userRef, {
+            'monthlyAiUsage': next.toMap(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        });
+      }
     } catch (e) {
       // 利用回数更新の失敗で本来のレシピ登録・画像生成体験は止めない
       if (kDebugMode) {
         debugPrint('recordAiUsage failed: $e');
       }
     }
+  }
+
+  /// 既存の `monthlyAiUsage` フィールドから安全に次状態を計算する。
+  MonthlyAiUsage _computeNextUsage(
+    Object? rawUsage, {
+    required String currentYearMonth,
+    required bool isImageGen,
+    required int count,
+  }) {
+    final existing = MonthlyAiUsage.fromMap(
+      rawUsage is Map ? Map<String, dynamic>.from(rawUsage) : null,
+    );
+    final isSameMonth = existing.yearMonth == currentYearMonth;
+    return isSameMonth
+        ? existing.copyWith(
+            extractCount: existing.extractCount + (isImageGen ? 0 : count),
+            imageGenCount: existing.imageGenCount + (isImageGen ? count : 0),
+          )
+        : MonthlyAiUsage(
+            yearMonth: currentYearMonth,
+            extractCount: isImageGen ? 0 : count,
+            imageGenCount: isImageGen ? count : 0,
+          );
   }
 }

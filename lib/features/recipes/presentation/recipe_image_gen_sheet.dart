@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,7 @@ import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_import_helpers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/widgets/recipe_image_style_selector.dart';
 
@@ -90,6 +92,12 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
     });
 
     try {
+      // 画面離脱（dispose）後に ref.read すると例外になるため、AI 呼び出し前に取得しておく
+      final usageTracker = ref.read(aiUsageTrackerProvider);
+      final uid = await ref.read(recipeImageUpdaterProvider).resolveUid();
+      if (!mounted) {
+        return;
+      }
       final generated = await ref
           .read(recipeAiServiceProvider)
           .generateRecipeThumbnail(
@@ -98,6 +106,11 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
             style: _selectedStyle,
             customPrompt: _customPromptController.text,
           );
+      // AI 呼び出し完了後は圧縮成否・画面離脱に関わらず非同期で利用回数を記録する
+      recordImageGenUsageUnawaited(usageTracker, uid);
+      if (!mounted) {
+        return;
+      }
       // メモリ滞留を抑えるため、非圧縮バイト列は状態保持前にリサイズ・圧縮する
       final compressedPreview = await ref
           .read(recipeImageCompressorProvider)
@@ -110,20 +123,26 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
         mimeType: compressedPreview.mimeType,
         prompt: generated.prompt,
       );
-      final uid = await ref.read(recipeImageUpdaterProvider).resolveUid();
-      if (uid != null) {
-        await ref.read(aiUsageTrackerProvider).recordImageGenUsage(uid);
-      }
       if (!mounted) {
         return;
       }
       setState(() => _preview = storedPreview);
     } on RecipeAiFailure catch (e) {
+      if (kDebugMode) {
+        debugPrint(
+          '[AI_DEBUG] RecipeImageGenSheet RecipeAiFailure code=${e.code} message=${e.message}',
+        );
+      }
       if (!mounted) {
         return;
       }
       setState(() => _errorMessage = e.message);
-    } catch (_) {
+    } catch (e, st) {
+      if (kDebugMode) {
+        debugPrint(
+          '[AI_DEBUG] RecipeImageGenSheet unexpected error type=${e.runtimeType} error=$e\n$st',
+        );
+      }
       if (!mounted) {
         return;
       }
@@ -179,7 +198,11 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final usage = ref.watch(currentAppUserProvider).value?.monthlyAiUsage;
+    final usage = ref
+        .watch(currentAppUserProvider)
+        .value
+        ?.monthlyAiUsage
+        .forCurrentMonth();
     final isOverSoftLimit =
         usage != null &&
         usage.imageGenCount >= AiConfig.monthlyImageGenSoftLimit;

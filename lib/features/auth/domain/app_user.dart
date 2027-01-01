@@ -1,8 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 /// 月次の AI 利用回数サマリー（仕様書 users/{uid}.monthlyAiUsage）。
-///
-/// NOTE: 月替わりのリセット処理は Phase 3 の AI 利用カウンター更新時に行う予定。
 class MonthlyAiUsage {
   const MonthlyAiUsage({
     required this.yearMonth,
@@ -23,17 +21,36 @@ class MonthlyAiUsage {
     return MonthlyAiUsage(yearMonth: '${target.year}-$month');
   }
 
+  /// 保存された年月が現在月と一致する場合は自身を返し、一致しない場合は当月の 0 回として返す。
+  MonthlyAiUsage forCurrentMonth([DateTime? now]) {
+    final empty = MonthlyAiUsage.currentEmpty(now);
+    return yearMonth == empty.yearMonth ? this : empty;
+  }
+
   factory MonthlyAiUsage.fromMap(Map<String, dynamic>? map) {
     final fallback = MonthlyAiUsage.currentEmpty();
     if (map == null) {
       return fallback;
     }
+    final rawYearMonth = map['yearMonth'];
     return MonthlyAiUsage(
-      yearMonth: map['yearMonth'] as String? ?? fallback.yearMonth,
-      extractCount: (map['extractCount'] as num?)?.toInt() ?? 0,
-      imageGenCount: (map['imageGenCount'] as num?)?.toInt() ?? 0,
-      nutritionCount: (map['nutritionCount'] as num?)?.toInt() ?? 0,
+      yearMonth: rawYearMonth is String ? rawYearMonth : fallback.yearMonth,
+      extractCount: _parseCount(map['extractCount']),
+      imageGenCount: _parseCount(map['imageGenCount']),
+      nutritionCount: _parseCount(map['nutritionCount']),
     );
+  }
+
+  /// 不正な型（非数値文字列等）や負値でも例外を出さずに 0 へ正規化する。
+  static int _parseCount(Object? value) {
+    if (value is int) {
+      return value < 0 ? 0 : value;
+    }
+    if (value is num && value.isFinite) {
+      final parsed = value.toInt();
+      return parsed < 0 ? 0 : parsed;
+    }
+    return 0;
   }
 
   MonthlyAiUsage copyWith({
@@ -108,7 +125,9 @@ class AppUser {
       email: data['email'] as String?,
       photoUrl: data['photoUrl'] as String?,
       monthlyAiUsage: MonthlyAiUsage.fromMap(
-        data['monthlyAiUsage'] as Map<String, dynamic>?,
+        data['monthlyAiUsage'] is Map
+            ? Map<String, dynamic>.from(data['monthlyAiUsage'] as Map)
+            : null,
       ),
       createdAt: (data['createdAt'] as Timestamp?)?.toDate(),
       updatedAt: (data['updatedAt'] as Timestamp?)?.toDate(),

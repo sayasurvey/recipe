@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
+import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/data/web_recipe_extractor.dart';
@@ -209,6 +212,11 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
       }
 
       final usageWarning = checkMonthlyExtractLimit(ref);
+      final usageTracker = ref.read(aiUsageTrackerProvider);
+      final uid = await resolveCurrentUid(ref);
+      if (!ref.mounted) {
+        return;
+      }
       state = state.copyWith(
         statusMessage: 'AIでレシピ内容を構造化しています...',
         warningMessage: usageWarning,
@@ -222,10 +230,8 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
             siteName: fetched.site.label,
             pageTitle: fetched.pageTitle,
           );
-      if (!ref.mounted) {
-        return;
-      }
-      await recordExtractUsageBestEffort(ref);
+      // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず非同期で利用回数を記録する
+      recordExtractUsageUnawaited(usageTracker, uid);
       if (!ref.mounted) {
         return;
       }
@@ -332,6 +338,11 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
         state = state.copyWith(warningMessage: combinedWarning);
       }
 
+      final usageTracker = ref.read(aiUsageTrackerProvider);
+      final uid = await resolveCurrentUid(ref);
+      if (!ref.mounted) {
+        return false;
+      }
       final generated = await ref
           .read(recipeAiServiceProvider)
           .generateRecipeThumbnail(
@@ -344,6 +355,8 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
             style: state.selectedStyle,
             customPrompt: customPrompt,
           );
+      // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず非同期で利用回数を記録する
+      recordImageGenUsageUnawaited(usageTracker, uid);
       if (!ref.mounted) {
         return false;
       }
@@ -361,10 +374,6 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
         mimeType: compressed.mimeType,
         prompt: generated.prompt,
       );
-      await recordImageGenUsageBestEffort(ref);
-      if (!ref.mounted) {
-        return false;
-      }
       state = state.copyWith(
         candidate: state.candidate?.copyWith(
           thumbnail: storedThumbnail,

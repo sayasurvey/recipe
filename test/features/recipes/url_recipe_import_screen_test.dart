@@ -1191,6 +1191,235 @@ void main() {
     expect(fetcher.referenceImageFetchCount, 1);
     expect(aiService.lastReferencePhotoCount, 1);
   });
+
+  testWidgets('AI 構造化待機中に画面を破棄しても完了後に利用回数が記録される', (tester) async {
+    final extractCompleter = Completer<ExtractedBookRecipe>();
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://example.com/recipe',
+        site: SupportedRecipeSite.other,
+        cleanedText: '材料: 玉ねぎ 1個\n手順: 炒める',
+        pageTitle: '破棄テストレシピ',
+      ),
+    );
+    final aiService = _CompleterExtractRecipeAiService(extractCompleter.future);
+    final tracker = _FakeAiUsageTracker();
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: aiService,
+        repository: _FakeRecipeRepository(),
+        storage: _FakeRecipeImageStorage(),
+        tracker: tracker,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://example.com/recipe',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pump();
+    expect(aiService.webExtractCallCount, 1);
+
+    // AI 構造化完了前に画面を破棄（dispose）
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    extractCompleter.complete(
+      const ExtractedBookRecipe(
+        recipe: Recipe(
+          id: '',
+          title: '破棄後記録テストレシピ',
+          sourceType: RecipeSourceType.web,
+          sourceUrl: 'https://example.com/recipe',
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(tracker.extractCount, 1);
+  });
+
+  testWidgets('サムネ生成待機中に画面を破棄しても完了後に利用回数が記録される', (tester) async {
+    final genCompleter = Completer<GeneratedRecipeImage>();
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://cookpad.com/jp/recipes/123',
+        site: SupportedRecipeSite.cookpad,
+        structuredRecipe: Recipe(
+          id: '',
+          title: '破棄テスト餃子',
+          sourceType: RecipeSourceType.web,
+          sourceUrl: 'https://cookpad.com/jp/recipes/123',
+          ingredients: [Ingredient(id: 'ing_1', name: '豚ひき肉', amount: '200g')],
+          steps: [RecipeStep(order: 1, instruction: '焼く')],
+        ),
+      ),
+    );
+    final aiService = _CompleterGenerateRecipeAiService(genCompleter.future);
+    final tracker = _FakeAiUsageTracker();
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: aiService,
+        repository: _FakeRecipeRepository(),
+        storage: _FakeRecipeImageStorage(),
+        tracker: tracker,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://cookpad.com/jp/recipes/123',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    final generateBtn = find.text('サムネを生成').first;
+    await tester.ensureVisible(generateBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(generateBtn);
+    await tester.pump();
+    expect(aiService.generateCallCount, 1);
+
+    // 画像生成完了前に画面を破棄（dispose）
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    genCompleter.complete(
+      GeneratedRecipeImage(
+        bytes: _tinyPngBytes,
+        mimeType: 'image/png',
+        prompt: 'prompt',
+      ),
+    );
+    await tester.pump();
+
+    expect(tracker.imageGenCount, 1);
+  });
+
+  testWidgets('前月のソフトリミット超過データではURL取り込み時に当月警告を表示しない', (tester) async {
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://example.com/recipe',
+        site: SupportedRecipeSite.other,
+        cleanedText: '材料: 玉ねぎ 1個\n手順: 炒める',
+        pageTitle: '前月テストレシピ',
+      ),
+    );
+    final tracker = _FakeAiUsageTracker();
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: _FakeRecipeAiService(),
+        repository: _FakeRecipeRepository(),
+        storage: _FakeRecipeImageStorage(),
+        tracker: tracker,
+        monthlyAiUsage: const MonthlyAiUsage(
+          yearMonth: '2020-01',
+          extractCount: AiConfig.monthlyExtractSoftLimit + 10,
+          imageGenCount: AiConfig.monthlyImageGenSoftLimit + 10,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://example.com/recipe',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining(AiConfig.extractSoftLimitWarning), findsNothing);
+    expect(find.textContaining(AiConfig.imageGenSoftLimitWarning), findsNothing);
+  });
+}
+
+class _CompleterGenerateRecipeAiService implements RecipeAiService {
+  _CompleterGenerateRecipeAiService(this._generateFuture);
+
+  final Future<GeneratedRecipeImage> _generateFuture;
+  int generateCallCount = 0;
+
+  @override
+  Future<List<ExtractedBookRecipe>> extractRecipesFromBookPhotos(
+    List<RecipePhotoInput> photos, {
+    String? bookTitleHint,
+    String? bookPageHint,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<ExtractedBookRecipe> extractRecipeFromWebContent({
+    required String sourceUrl,
+    required String contentText,
+    String? siteName,
+    String? pageTitle,
+    RecipePhotoInput? referencePhoto,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<GeneratedRecipeImage> generateRecipeThumbnail({
+    required Recipe recipe,
+    List<RecipePhotoInput> referencePhotos = const [],
+    String? description,
+    String? visualHint,
+    RecipeImageStyle style = RecipeImageStyle.naturalPhoto,
+    String? customPrompt,
+  }) {
+    generateCallCount++;
+    return _generateFuture;
+  }
+}
+
+class _CompleterExtractRecipeAiService implements RecipeAiService {
+  _CompleterExtractRecipeAiService(this._extractFuture);
+
+  final Future<ExtractedBookRecipe> _extractFuture;
+  int webExtractCallCount = 0;
+
+  @override
+  Future<List<ExtractedBookRecipe>> extractRecipesFromBookPhotos(
+    List<RecipePhotoInput> photos, {
+    String? bookTitleHint,
+    String? bookPageHint,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<ExtractedBookRecipe> extractRecipeFromWebContent({
+    required String sourceUrl,
+    required String contentText,
+    String? siteName,
+    String? pageTitle,
+    RecipePhotoInput? referencePhoto,
+  }) {
+    webExtractCallCount++;
+    return _extractFuture;
+  }
+
+  @override
+  Future<GeneratedRecipeImage> generateRecipeThumbnail({
+    required Recipe recipe,
+    List<RecipePhotoInput> referencePhotos = const [],
+    String? description,
+    String? visualHint,
+    RecipeImageStyle style = RecipeImageStyle.naturalPhoto,
+    String? customPrompt,
+  }) {
+    throw UnimplementedError();
+  }
 }
 
 class _CompleterWebRecipeFetcher implements WebRecipeFetcher {

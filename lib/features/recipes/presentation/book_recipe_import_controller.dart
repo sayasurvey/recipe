@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
+import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
@@ -355,6 +358,11 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     );
 
     try {
+      final usageTracker = ref.read(aiUsageTrackerProvider);
+      final uid = await resolveCurrentUid(ref);
+      if (!ref.mounted) {
+        return;
+      }
       final extracted = await ref
           .read(recipeAiServiceProvider)
           .extractRecipesFromBookPhotos(
@@ -362,7 +370,8 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
             bookTitleHint: bookTitleHint,
             bookPageHint: bookPageHint,
           );
-      await recordExtractUsageBestEffort(ref);
+      // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず非同期で利用回数を記録する
+      recordExtractUsageUnawaited(usageTracker, uid);
       if (!ref.mounted) {
         return;
       }
@@ -420,6 +429,11 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     }
 
     try {
+      final usageTracker = recordUsage ? ref.read(aiUsageTrackerProvider) : null;
+      final uid = recordUsage ? await resolveCurrentUid(ref) : null;
+      if (!ref.mounted) {
+        return false;
+      }
       final generated = await ref
           .read(recipeAiServiceProvider)
           .generateRecipeThumbnail(
@@ -432,6 +446,13 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
             style: state.selectedStyle,
             customPrompt: customPrompt,
           );
+      // AI 呼び出し完了後は画面離脱（dispose）の有無に関わらず非同期で利用回数を記録する
+      if (usageTracker != null) {
+        recordImageGenUsageUnawaited(usageTracker, uid);
+      }
+      if (!ref.mounted) {
+        return false;
+      }
       // メモリ滞留を抑えるため、非圧縮バイト列は状態保持前にリサイズ・圧縮する
       final compressedThumb = await ref
           .read(recipeImageCompressorProvider)
@@ -444,9 +465,6 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
         mimeType: compressedThumb.mimeType,
         prompt: generated.prompt,
       );
-      if (recordUsage) {
-        await recordImageGenUsageBestEffort(ref);
-      }
       if (!ref.mounted) {
         return false;
       }
@@ -514,6 +532,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     }
 
     final usageWarning = _checkMonthlyImageGenLimit();
+    final usageTracker = ref.read(aiUsageTrackerProvider);
     final total = targetIndices.length;
     var completed = 0;
     var successCount = 0;
@@ -525,6 +544,10 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
           ? 'サムネイル画像を生成中... (0 / $total)（$usageWarning）'
           : 'サムネイル画像を生成中... (0 / $total)',
     );
+    final uid = await resolveCurrentUid(ref);
+    if (!ref.mounted) {
+      return;
+    }
 
     try {
       await runWithConcurrencyLimit<int>(
@@ -551,9 +574,8 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
         },
       );
     } finally {
-      if (successCount > 0) {
-        await recordImageGenUsageBestEffort(ref, count: successCount);
-      }
+      // 画面離脱（dispose）後も成功分の利用回数を非同期で記録する
+      recordImageGenUsageUnawaited(usageTracker, uid, count: successCount);
       if (ref.mounted) {
         state = state.copyWith(isGeneratingAll: false, statusMessage: null);
       }

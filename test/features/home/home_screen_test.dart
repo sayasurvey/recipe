@@ -219,12 +219,14 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), 'しょうゆ');
+    await tester.pump(const Duration(milliseconds: 150));
     await tester.pumpAndSettle();
 
     expect(find.text('鶏の照り焼き'), findsOneWidget);
     expect(find.text('塩ラーメン'), findsNothing);
 
     await tester.enterText(find.byType(TextField), '存在しない食材');
+    await tester.pump(const Duration(milliseconds: 150));
     await tester.pumpAndSettle();
 
     expect(find.text('検索をクリア'), findsOneWidget);
@@ -476,6 +478,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), 'カレー');
+    await tester.pump(const Duration(milliseconds: 150));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('複数選択'));
@@ -487,6 +490,7 @@ void main() {
 
     // 検索条件を切り替えて、選択中の「カレーライス」が非表示の状態にする
     await tester.enterText(find.byType(TextField), '親子');
+    await tester.pump(const Duration(milliseconds: 150));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('選択したレシピを削除'));
@@ -542,4 +546,158 @@ void main() {
     expect(find.text('Recipe Pocket'), findsOneWidget);
     expect(tester.widget<PopScope<Object?>>(popScopeFinder).canPop, isTrue);
   });
+
+  testWidgets('外部操作で全件0件になった場合は選択モードが自動解除される', (tester) async {
+    final controller = StreamController<List<Recipe>>();
+    addTearDown(controller.close);
+    controller.add(const [Recipe(id: 'r1', title: 'カレーライス')]);
+
+    await tester.pumpWidget(
+      _buildHomeTestApp(stream: () => controller.stream),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('カレーライス'));
+    await tester.pumpAndSettle();
+    expect(find.text('1件選択中'), findsOneWidget);
+
+    controller.add(const []);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Recipe Pocket'), findsOneWidget);
+    expect(find.text('ようこそ、テストユーザー さん'), findsOneWidget);
+  });
+
+  testWidgets('リストから一度消えたレシピが再出現しても誤って選択状態にならない', (tester) async {
+    final controller = StreamController<List<Recipe>>();
+    addTearDown(controller.close);
+    controller.add(const [
+      Recipe(id: 'r1', title: 'カレーライス'),
+      Recipe(id: 'r2', title: '親子丼'),
+    ]);
+
+    await tester.pumpWidget(
+      _buildHomeTestApp(stream: () => controller.stream),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('カレーライス'));
+    await tester.pumpAndSettle();
+    expect(find.text('1件選択中'), findsOneWidget);
+
+    controller.add(const [Recipe(id: 'r2', title: '親子丼')]);
+    await tester.pumpAndSettle();
+    expect(find.text('0件選択中'), findsOneWidget);
+
+    controller.add(const [
+      Recipe(id: 'r1', title: 'カレーライス'),
+      Recipe(id: 'r2', title: '親子丼'),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('0件選択中'), findsOneWidget);
+  });
+
+  testWidgets('検索中にリスト更新（編集・追加）された場合も検索結果へ即時反映される', (tester) async {
+    final controller = StreamController<List<Recipe>>();
+    addTearDown(controller.close);
+    controller.add(const [
+      Recipe(id: 'r1', title: 'カレーライス'),
+      Recipe(id: 'r2', title: '親子丼'),
+    ]);
+
+    await tester.pumpWidget(
+      _buildHomeTestApp(stream: () => controller.stream),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'カレー');
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpAndSettle();
+    expect(find.text('カレーライス'), findsOneWidget);
+    expect(find.text('親子丼'), findsNothing);
+
+    controller.add(const [
+      Recipe(id: 'r1', title: 'カレーライス'),
+      Recipe(id: 'r2', title: 'カレーうどん'),
+    ]);
+    await tester.pumpAndSettle();
+
+    expect(find.text('カレーライス'), findsOneWidget);
+    expect(find.text('カレーうどん'), findsOneWidget);
+  });
+
+  testWidgets('検索結果0件で選択モード中のすべて選択ボタンは無効化される', (tester) async {
+    final recipes = [const Recipe(id: 'r1', title: 'カレーライス')];
+
+    await tester.pumpWidget(
+      _buildHomeTestApp(stream: () => Stream.value(recipes)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('複数選択'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '存在しない料理');
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpAndSettle();
+
+    final selectAllButton = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.select_all_rounded),
+    );
+    expect(selectAllButton.onPressed, isNull);
+  });
+
+  testWidgets('画像削除が未完了でも本体削除成功時点で選択解除と完了通知が行われる', (tester) async {
+    final imageDeleteCompleter = Completer<void>();
+    final fakeStorage = _FakeRecipeImageStorage();
+    final recipes = [
+      const Recipe(
+        id: 'r1',
+        title: 'カレーライス',
+        imageStoragePath: 'users/test_uid/recipes/r1.jpg',
+      ),
+    ];
+
+    await tester.pumpWidget(
+      _buildHomeTestApp(
+        stream: () => Stream.value(recipes),
+        repository: _FakeRecipeRepository(),
+        imageStorage: _DelayedFakeRecipeImageStorage(
+          completer: imageDeleteCompleter,
+          delegate: fakeStorage,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('カレーライス'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('選択したレシピを削除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '削除'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1件のレシピを削除しました。'), findsOneWidget);
+    expect(find.text('Recipe Pocket'), findsOneWidget);
+
+    imageDeleteCompleter.complete();
+    await tester.pumpAndSettle();
+    expect(fakeStorage.deletedPaths, ['users/test_uid/recipes/r1.jpg']);
+  });
+}
+
+class _DelayedFakeRecipeImageStorage extends Fake implements RecipeImageStorage {
+  _DelayedFakeRecipeImageStorage({
+    required this.completer,
+    required this.delegate,
+  });
+
+  final Completer<void> completer;
+  final _FakeRecipeImageStorage delegate;
+
+  @override
+  Future<void> deleteByPath(String storagePath, {String? ownerUid}) async {
+    await completer.future;
+    await delegate.deleteByPath(storagePath, ownerUid: ownerUid);
+  }
 }

@@ -207,5 +207,45 @@ void main() {
       expect(index.filter('ﾊﾟｽﾀ ﾌﾟﾁﾄﾏﾄ').map((r) => r.id), ['r3']);
       expect(index.filter('存在しない'), isEmpty);
     });
+
+    test('正規表現メタ文字や絵文字を含むクエリで例外が発生しない', () {
+      const specialQuery = r'.*+?()[]\^$ 🍳🔥';
+      expect(() => RecipeSearch.filter(sampleRecipes, specialQuery), returnsNormally);
+      expect(RecipeSearch.filter(sampleRecipes, specialQuery), isEmpty);
+    });
+
+    test('サロゲートペア境界で切り詰めても孤立サロゲートが発生しない', () {
+      final queryWithEmojiAtBoundary = '${'a' * (RecipeSearch.maxQueryLength - 1)}🍳';
+      final tokens = RecipeSearch.tokenizeQuery(queryWithEmojiAtBoundary);
+      expect(tokens, ['a' * (RecipeSearch.maxQueryLength - 1)]);
+      final exactBoundary = 'a' * RecipeSearch.maxQueryLength;
+      expect(RecipeSearch.tokenizeQuery(exactBoundary), [exactBoundary]);
+    });
+
+    test('ひらがな登録データを漢字クエリで逆方向検索できる', () {
+      expect(
+        RecipeSearch.filter(sampleRecipes, '茄子').map((r) => r.id),
+        ['r3'],
+      );
+      expect(
+        RecipeSearch.filter(sampleRecipes, '醤油').map((r) => r.id),
+        ['r1', 'r2'],
+      );
+    });
+
+    test('「湿地」が「しめじ」に誤一致しない', () {
+      const shimejiRecipes = [
+        Recipe(
+          id: 's1',
+          title: 'しめじのソテー',
+          ingredients: [Ingredient(id: 'i1', name: 'しめじ')],
+        ),
+      ];
+      expect(RecipeSearch.filter(shimejiRecipes, '湿地'), isEmpty);
+      expect(
+        RecipeSearch.filter(shimejiRecipes, 'しめじ').map((r) => r.id),
+        ['s1'],
+      );
+    });
   });
 }

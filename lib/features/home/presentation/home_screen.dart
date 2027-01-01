@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart';
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -28,10 +29,12 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
-  static const int _imageDeleteConcurrency = 5;
+  static const Duration _searchDebounceDuration = Duration(milliseconds: 120);
 
   final TextEditingController _searchController = TextEditingController();
-  String _searchQuery = '';
+  final ValueNotifier<String> _searchQueryNotifier = ValueNotifier<String>('');
+  final ValueNotifier<bool> _hasSearchInputNotifier = ValueNotifier<bool>(false);
+  Timer? _searchDebounceTimer;
   bool _isSelectionMode = false;
   final Set<String> _selectedIds = <String>{};
   bool _isDeleting = false;
@@ -42,6 +45,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   void dispose() {
+    _searchDebounceTimer?.cancel();
+    _searchQueryNotifier.dispose();
+    _hasSearchInputNotifier.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -55,16 +61,51 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   void _onSearchChanged(String value) {
-    setState(() {
-      _searchQuery = value;
+    _hasSearchInputNotifier.value = value.isNotEmpty;
+    _searchDebounceTimer?.cancel();
+    if (value.isEmpty) {
+      _searchQueryNotifier.value = '';
+      return;
+    }
+    _searchDebounceTimer = Timer(_searchDebounceDuration, () {
+      if (!mounted) {
+        return;
+      }
+      _searchQueryNotifier.value = value;
     });
   }
 
   void _clearSearch() {
+    _searchDebounceTimer?.cancel();
     _searchController.clear();
-    setState(() {
-      _searchQuery = '';
-    });
+    _hasSearchInputNotifier.value = false;
+    _searchQueryNotifier.value = '';
+  }
+
+  /// レシピ一覧更新時に選択IDの整合性を保ち、全件空になったら選択モードを解除する。
+  void _syncSelectionWithRecipes(List<Recipe> recipes) {
+    if (!_isSelectionMode && _selectedIds.isEmpty) {
+      return;
+    }
+    if (recipes.isEmpty) {
+      if (mounted && (_isSelectionMode || _selectedIds.isNotEmpty)) {
+        setState(() {
+          _isSelectionMode = false;
+          _selectedIds.clear();
+        });
+      }
+      return;
+    }
+    final existingIds = recipes.map((r) => r.id).toSet();
+    final beforeLength = _selectedIds.length;
+    final nextSelected = _selectedIds.where(existingIds.contains).toSet();
+    if (mounted && nextSelected.length != beforeLength) {
+      setState(() {
+        _selectedIds
+          ..clear()
+          ..addAll(nextSelected);
+      });
+    }
   }
 
   void _enterSelectionMode([String? initialRecipeId]) {
@@ -158,6 +199,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     setState(() => _isDeleting = true);
     try {
       final targetIds = targets.map((r) => r.id).toList(growable: false);
+      final imageUpdater = ref.read(recipeImageUpdaterProvider);
       final success = await ref
           .read(recipeControllerProvider.notifier)
           .deleteRecipes(targetIds);
@@ -165,10 +207,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         return;
       }
 
-      await _deleteImagesWithConcurrencyLimit(targets);
-      if (!mounted) {
-        return;
-      }
+      // Firestore 削除成功時点で UI ブロックを解除し、Storage 画像削除はバックグラウンドで実行する
+      unawaited(imageUpdater.deleteRecipeImagesWithLimit(targets));
 
       final deletedCount = targets.length;
       _exitSelectionMode();
@@ -187,70 +227,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
-  /// 帯域・レート制限を抑えるため、UID を1回だけ解決し並列数を制限して画像を削除する。
-  Future<void> _deleteImagesWithConcurrencyLimit(List<Recipe> targets) async {
-    final targetsWithImage = targets
-        .where(
-          (recipe) =>
-              recipe.imageStoragePath != null &&
-              recipe.imageStoragePath!.isNotEmpty,
-        )
-        .toList(growable: false);
-    if (targetsWithImage.isEmpty) {
-      return;
-    }
-
-    final imageUpdater = ref.read(recipeImageUpdaterProvider);
-    final ownerUid = await imageUpdater.resolveUid();
-    if (ownerUid == null || ownerUid.isEmpty) {
-      return;
-    }
-
-    for (var i = 0; i < targetsWithImage.length; i += _imageDeleteConcurrency) {
-      final end = (i + _imageDeleteConcurrency < targetsWithImage.length)
-          ? i + _imageDeleteConcurrency
-          : targetsWithImage.length;
-      final chunk = targetsWithImage.sublist(i, end);
-      await Future.wait(
-        chunk.map((recipe) async {
-          try {
-            await imageUpdater.deleteRecipeImageIfPresent(
-              recipe,
-              ownerUid: ownerUid,
-            );
-          } catch (e, st) {
-            // 画像削除失敗は本体削除の完了通知を妨げない
-            if (kDebugMode) {
-              debugPrint(
-                'failed to delete recipe image (recipeId=${recipe.id}): $e\n$st',
-              );
-            }
-          }
-        }),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     ref.listenRecipeError(context);
+    ref.listen<AsyncValue<List<Recipe>>>(recipesProvider, (_, next) {
+      final recipes = next.value;
+      if (recipes != null) {
+        _syncSelectionWithRecipes(recipes);
+      }
+    });
     final user = ref.watch(authStateChangesProvider).value;
     final displayName = resolveUserDisplayName(user);
     final recipesAsync = ref.watch(recipesProvider);
     final allRecipes = recipesAsync.value ?? const <Recipe>[];
-    final filteredRecipes = _resolveSearchIndex(allRecipes).filter(_searchQuery);
-
-    // 非選択時は不要な Set 生成をスキップし、選択時のみ削除済みIDをカウントから除外する
-    final int effectiveSelectedCount;
-    if (_selectedIds.isEmpty) {
-      effectiveSelectedCount = 0;
-    } else {
-      final existingIds = allRecipes.map((r) => r.id).toSet();
-      effectiveSelectedCount = _selectedIds.where(existingIds.contains).length;
-    }
-    final allVisibleSelected =
-        filteredRecipes.isNotEmpty &&
-        filteredRecipes.every((recipe) => _selectedIds.contains(recipe.id));
+    final searchIndex = _resolveSearchIndex(allRecipes);
+    final effectiveSelectedCount = _selectedIds.length;
 
     return PopScope(
       canPop: !_isSelectionMode,
@@ -264,8 +255,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ? _buildSelectionAppBar(
                 context,
                 selectedCount: effectiveSelectedCount,
-                allVisibleSelected: allVisibleSelected,
-                visibleRecipes: filteredRecipes,
+                searchIndex: searchIndex,
                 allRecipes: allRecipes,
               )
             : AppBar(
@@ -312,61 +302,74 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                  child: RecipeSearchBar(
-                    controller: _searchController,
-                    hasQuery: _searchQuery.isNotEmpty,
-                    onChanged: _onSearchChanged,
-                    onClear: _clearSearch,
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: _hasSearchInputNotifier,
+                    builder: (context, hasQuery, _) {
+                      return RecipeSearchBar(
+                        controller: _searchController,
+                        hasQuery: hasQuery,
+                        onChanged: _onSearchChanged,
+                        onClear: _clearSearch,
+                      );
+                    },
                   ),
                 ),
                 Expanded(
-                  child: filteredRecipes.isEmpty
-                      ? EmptySearchView(
-                          query: _searchQuery.trim(),
+                  child: ValueListenableBuilder<String>(
+                    valueListenable: _searchQueryNotifier,
+                    builder: (context, searchQuery, _) {
+                      final filteredRecipes = searchIndex.filter(searchQuery);
+                      if (filteredRecipes.isEmpty) {
+                        return EmptySearchView(
+                          query: searchQuery.trim(),
                           onClear: _clearSearch,
-                        )
-                      : GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-                          gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 2,
-                                crossAxisSpacing: 12,
-                                mainAxisSpacing: 12,
-                                childAspectRatio: 0.82,
-                              ),
-                          itemCount: filteredRecipes.length,
-                          itemBuilder: (context, index) {
-                            final recipe = filteredRecipes[index];
-                            final isSelected = _selectedIds.contains(recipe.id);
-                            return RecipeGridCard(
-                              recipe: recipe,
-                              isSelectionMode: _isSelectionMode,
-                              isSelected: isSelected,
-                              onTap: () {
-                                if (_isSelectionMode) {
-                                  if (!_isDeleting) {
-                                    _toggleSelection(recipe.id);
-                                  }
-                                } else {
-                                  FocusScope.of(context).unfocus();
-                                  context.push(
-                                    AppRoutes.recipeDetailPath(recipe.id),
-                                  );
-                                }
-                              },
-                              onLongPress: () {
-                                if (_isDeleting) {
-                                  return;
-                                }
-                                if (_isSelectionMode) {
+                        );
+                      }
+                      return GridView.builder(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              crossAxisSpacing: 12,
+                              mainAxisSpacing: 12,
+                              childAspectRatio: 0.82,
+                            ),
+                        itemCount: filteredRecipes.length,
+                        itemBuilder: (context, index) {
+                          final recipe = filteredRecipes[index];
+                          final isSelected = _selectedIds.contains(recipe.id);
+                          return RecipeGridCard(
+                            key: ValueKey(recipe.id),
+                            recipe: recipe,
+                            isSelectionMode: _isSelectionMode,
+                            isSelected: isSelected,
+                            onTap: () {
+                              if (_isSelectionMode) {
+                                if (!_isDeleting) {
                                   _toggleSelection(recipe.id);
-                                } else {
-                                  _enterSelectionMode(recipe.id);
                                 }
-                              },
-                            );
-                          },
-                        ),
+                              } else {
+                                FocusScope.of(context).unfocus();
+                                context.push(
+                                  AppRoutes.recipeDetailPath(recipe.id),
+                                );
+                              }
+                            },
+                            onLongPress: () {
+                              if (_isDeleting) {
+                                return;
+                              }
+                              if (_isSelectionMode) {
+                                _toggleSelection(recipe.id);
+                              } else {
+                                _enterSelectionMode(recipe.id);
+                              }
+                            },
+                          );
+                        },
+                      );
+                    },
+                  ),
                 ),
               ],
             );
@@ -379,8 +382,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   PreferredSizeWidget _buildSelectionAppBar(
     BuildContext context, {
     required int selectedCount,
-    required bool allVisibleSelected,
-    required List<Recipe> visibleRecipes,
+    required RecipeSearchIndex searchIndex,
     required List<Recipe> allRecipes,
   }) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -393,16 +395,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       title: Text('$selectedCount件選択中'),
       actions: [
-        IconButton(
-          onPressed: _isDeleting || visibleRecipes.isEmpty
-              ? null
-              : () => _toggleSelectAll(visibleRecipes),
-          icon: Icon(
-            allVisibleSelected
-                ? Icons.deselect_rounded
-                : Icons.select_all_rounded,
-          ),
-          tooltip: allVisibleSelected ? '全解除' : 'すべて選択',
+        ValueListenableBuilder<String>(
+          valueListenable: _searchQueryNotifier,
+          builder: (context, searchQuery, _) {
+            final visibleRecipes = searchIndex.filter(searchQuery);
+            final allVisibleSelected =
+                visibleRecipes.isNotEmpty &&
+                visibleRecipes.every(
+                  (recipe) => _selectedIds.contains(recipe.id),
+                );
+            return IconButton(
+              onPressed: _isDeleting || visibleRecipes.isEmpty
+                  ? null
+                  : () => _toggleSelectAll(visibleRecipes),
+              icon: Icon(
+                allVisibleSelected
+                    ? Icons.deselect_rounded
+                    : Icons.select_all_rounded,
+              ),
+              tooltip: allVisibleSelected ? '全解除' : 'すべて選択',
+            );
+          },
         ),
         if (_isDeleting)
           const Padding(
@@ -419,7 +432,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           IconButton(
             onPressed: selectedCount == 0
                 ? null
-                : () => _confirmAndDeleteSelected(allRecipes, visibleRecipes),
+                : () {
+                    final visibleRecipes = searchIndex.filter(
+                      _searchQueryNotifier.value,
+                    );
+                    _confirmAndDeleteSelected(allRecipes, visibleRecipes);
+                  },
             icon: Icon(
               Icons.delete_outline_rounded,
               color: selectedCount == 0 ? null : colorScheme.error,

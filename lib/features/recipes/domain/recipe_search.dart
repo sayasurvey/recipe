@@ -121,7 +121,6 @@ class RecipeSearch {
     'しいたけ': ['椎茸'],
     'えのき': ['榎茸', 'えのき茸'],
     'まいたけ': ['舞茸'],
-    'しめじ': ['湿地'],
     'えりんぎ': ['エリンギ'],
     'もやし': ['萌やし'],
     'おおば': ['大葉', '青じそ', '青しそ', 'しそ'],
@@ -295,9 +294,7 @@ class RecipeSearch {
   ///
   /// 極端に長い入力でメインスレッドが占有されないよう、[maxQueryLength] で切り詰める。
   static List<String> tokenizeQuery(String query) {
-    final boundedQuery = query.length > maxQueryLength
-        ? query.substring(0, maxQueryLength)
-        : query;
+    final boundedQuery = _truncateUtf16Safely(query, maxQueryLength);
     final normalized = normalize(boundedQuery);
     if (normalized.isEmpty) {
       return const [];
@@ -306,6 +303,22 @@ class RecipeSearch {
         .split(' ')
         .where((token) => token.isNotEmpty)
         .toList(growable: false);
+  }
+
+  /// サロゲートペアを分断しないよう [maxUnits] 以内で安全に切り詰める。
+  static String _truncateUtf16Safely(String input, int maxUnits) {
+    if (input.length <= maxUnits) {
+      return input;
+    }
+    var end = maxUnits;
+    if (end > 0) {
+      final lastCodeUnit = input.codeUnitAt(end - 1);
+      // 末尾がハイサロゲート（0xD800〜0xDBFF）の場合は孤立サロゲートを防ぐため1単位手前で切る
+      if (lastCodeUnit >= 0xD800 && lastCodeUnit <= 0xDBFF) {
+        end -= 1;
+      }
+    }
+    return input.substring(0, end);
   }
 
   /// [recipe] のタイトル・材料名・備考・味のメモを結合して正規化した検索用文字列を返す。

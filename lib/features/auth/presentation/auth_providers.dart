@@ -26,6 +26,16 @@ final authStateChangesProvider = StreamProvider<User?>((ref) {
   return ref.watch(authServiceProvider).authStateChanges;
 });
 
+/// 現在の認証済みユーザー UID を一貫した方法で取得する共通ヘルパー。
+///
+/// ストリームが既に値を持っていれば即座に返し、ロード直後であれば初回イベントを待機する。
+Future<String?> resolveCurrentUid(Ref ref) async {
+  final user =
+      ref.read(authStateChangesProvider).value ??
+      await ref.read(authStateChangesProvider.future);
+  return user?.uid;
+}
+
 /// ログイン中ユーザーの Firestore プロフィール（`users/{uid}`）を購読する Provider。
 ///
 /// `uid` のみを select することで、トークン更新等による同一ユーザーの

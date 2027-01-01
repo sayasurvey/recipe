@@ -1,0 +1,179 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
+import 'package:recipe_pocket/features/recipes/data/ai_usage_tracker.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_storage.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
+import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
+
+/// [RecipeAiService] の Provider（テスト時にオーバーライド可能）。
+final recipeAiServiceProvider = Provider<RecipeAiService>((ref) {
+  return FirebaseRecipeAiService();
+});
+
+/// [RecipeImageCompressor] の Provider（テスト時にオーバーライド可能）。
+final recipeImageCompressorProvider = Provider<RecipeImageCompressor>((ref) {
+  return const FlutterImageCompressor();
+});
+
+/// [RecipeImageStorage] の Provider（テスト時にオーバーライド可能）。
+final recipeImageStorageProvider = Provider<RecipeImageStorage>((ref) {
+  return FirebaseRecipeImageStorage(
+    compressor: ref.watch(recipeImageCompressorProvider),
+  );
+});
+
+/// [AiUsageTracker] の Provider（テスト時にオーバーライド可能）。
+final aiUsageTrackerProvider = Provider<AiUsageTracker>((ref) {
+  return FirestoreAiUsageTracker();
+});
+
+/// [ImagePicker] の Provider（テスト時にオーバーライド可能）。
+final imagePickerProvider = Provider<ImagePicker>((ref) {
+  return ImagePicker();
+});
+
+/// 生成済みサムネイルを Cloud Storage へ保存し、レシピドキュメントを更新するヘルパー。
+final recipeImageUpdaterProvider = Provider<RecipeImageUpdater>((ref) {
+  return RecipeImageUpdater(ref);
+});
+
+/// 新規レシピと任意サムネイルの保存結果。
+class CreatedRecipeResult {
+  const CreatedRecipeResult({
+    required this.recipeId,
+    this.thumbnailUploadFailed = false,
+    this.thumbnailErrorMessage,
+  });
+
+  final String recipeId;
+  final bool thumbnailUploadFailed;
+  final String? thumbnailErrorMessage;
+}
+
+class RecipeImageUpdater {
+  const RecipeImageUpdater(this._ref);
+
+  final Ref _ref;
+
+  /// 既存レシピのサムネイル画像をアップロードして Firestore を更新する。
+  ///
+  /// Firestore 更新に失敗した場合は、孤立ファイル防止のため直前にアップロードした画像を削除する。
+  Future<UploadedRecipeImage> saveGeneratedThumbnail({
+    required Recipe recipe,
+    required Uint8List bytes,
+    required String mimeType,
+    required String prompt,
+  }) async {
+    final uid = await resolveCurrentUid(_ref);
+    if (uid == null) {
+      throw const RecipeFailure('ログイン状態を確認できませんでした。再度ログインしてください。');
+    }
+
+    final storage = _ref.read(recipeImageStorageProvider);
+    final uploaded = await storage.uploadRecipeImage(
+      uid: uid,
+      recipeId: recipe.id,
+      bytes: bytes,
+      mimeType: mimeType,
+    );
+
+    try {
+      await _ref.read(recipeRepositoryProvider).updateRecipeImage(
+        uid,
+        recipeId: recipe.id,
+        imageUrl: uploaded.downloadUrl,
+        imageStoragePath: uploaded.storagePath,
+        imageSource: RecipeImageSource.aiGenerated,
+        imagePrompt: prompt,
+      );
+    } catch (_) {
+      await storage.deleteByPath(uploaded.storagePath, ownerUid: uid);
+      rethrow;
+    }
+
+    final oldPath = recipe.imageStoragePath;
+    if (oldPath != null && oldPath.isNotEmpty && oldPath != uploaded.storagePath) {
+      // 旧画像削除は致命的ではないため保存完了レスポンスをブロックしない
+      unawaited(storage.deleteByPath(oldPath, ownerUid: uid));
+    }
+
+    return uploaded;
+  }
+
+  /// 現在の認証済みユーザー UID を共通経路で取得する。
+  Future<String?> resolveUid() => resolveCurrentUid(_ref);
+
+  /// 対象レシピに Storage 画像が紐付いていれば安全に削除する。
+  Future<void> deleteRecipeImageIfPresent(Recipe recipe) async {
+    final imagePath = recipe.imageStoragePath;
+    if (imagePath == null || imagePath.isEmpty) {
+      return;
+    }
+    final uid = await resolveCurrentUid(_ref);
+    if (uid == null || uid.isEmpty) {
+      return;
+    }
+    await _ref
+        .read(recipeImageStorageProvider)
+        .deleteByPath(imagePath, ownerUid: uid);
+  }
+
+  /// 新規レシピと生成済みサムネイル（任意）をまとめて登録する。
+  ///
+  /// レシピ本体の保存が成功したあとにサムネイル画像のアップロードだけが失敗した場合は、
+  /// 呼び出し元で再試行による重複登録が起きないよう [CreatedRecipeResult.recipeId] を返す。
+  Future<CreatedRecipeResult> createRecipeWithOptionalThumbnail({
+    required Recipe recipe,
+    GeneratedRecipeImage? thumbnail,
+  }) async {
+    final uid = await resolveCurrentUid(_ref);
+    if (uid == null) {
+      throw const RecipeFailure('ログイン状態を確認できませんでした。再度ログインしてください。');
+    }
+
+    final repository = _ref.read(recipeRepositoryProvider);
+    final recipeId = await repository.createRecipe(uid, recipe);
+
+    if (thumbnail != null) {
+      final storage = _ref.read(recipeImageStorageProvider);
+      UploadedRecipeImage? uploaded;
+      try {
+        uploaded = await storage.uploadRecipeImage(
+          uid: uid,
+          recipeId: recipeId,
+          bytes: thumbnail.bytes,
+          mimeType: thumbnail.mimeType,
+        );
+        await repository.updateRecipeImage(
+          uid,
+          recipeId: recipeId,
+          imageUrl: uploaded.downloadUrl,
+          imageStoragePath: uploaded.storagePath,
+          imageSource: RecipeImageSource.aiGenerated,
+          imagePrompt: thumbnail.prompt,
+        );
+      } catch (e, st) {
+        if (uploaded != null) {
+          await storage.deleteByPath(uploaded.storagePath, ownerUid: uid);
+        }
+        if (kDebugMode) {
+          debugPrint('thumbnail upload failed (recipeId=$recipeId): $e\n$st');
+        }
+        return CreatedRecipeResult(
+          recipeId: recipeId,
+          thumbnailUploadFailed: true,
+          thumbnailErrorMessage: e.toString(),
+        );
+      }
+    }
+
+    return CreatedRecipeResult(recipeId: recipeId);
+  }
+}

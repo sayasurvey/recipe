@@ -1,8 +1,12 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_image_gen_sheet.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/widgets/recipe_rating_stars.dart';
 
@@ -59,6 +63,13 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
         return;
       }
 
+      await ref
+          .read(recipeImageUpdaterProvider)
+          .deleteRecipeImageIfPresent(recipe);
+      if (!mounted) {
+        return;
+      }
+
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -102,6 +113,23 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
           isDeleting: _isDeleting,
           onEdit: () => context.push(AppRoutes.recipeEditPath(recipe.id)),
           onDelete: () => _confirmAndDelete(recipe),
+          onGenerateImage: () async {
+            final messenger = ScaffoldMessenger.of(context);
+            final updated = await showRecipeImageGenSheet(
+              context,
+              recipe: recipe,
+            );
+            if (updated == true && mounted) {
+              messenger
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  const SnackBar(
+                    content: Text('サムネイル画像を更新しました。'),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+            }
+          },
         );
       },
     );
@@ -114,12 +142,14 @@ class _RecipeDetailBody extends StatelessWidget {
     required this.isDeleting,
     required this.onEdit,
     required this.onDelete,
+    required this.onGenerateImage,
   });
 
   final Recipe recipe;
   final bool isDeleting;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback onGenerateImage;
 
   @override
   Widget build(BuildContext context) {
@@ -428,12 +458,42 @@ class _RecipeDetailBody extends StatelessWidget {
   }
 
   Widget _buildHeroPlaceholder(ColorScheme colorScheme) {
-    return Container(
-      height: 180,
-      decoration: BoxDecoration(
-        color: colorScheme.primaryContainer.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(18),
+    final hasImage = isSafeImageUrl(recipe.imageUrl);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: SizedBox(
+        height: 210,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (hasImage)
+              CachedNetworkImage(
+                imageUrl: recipe.imageUrl!,
+                fit: BoxFit.cover,
+                memCacheWidth: 1024,
+                placeholder: (_, _) => _buildPlaceholderContent(colorScheme),
+                errorWidget: (_, _, _) => _buildPlaceholderContent(colorScheme),
+              )
+            else
+              _buildPlaceholderContent(colorScheme),
+            Positioned(
+              right: 12,
+              bottom: 12,
+              child: FilledButton.tonalIcon(
+                onPressed: isDeleting ? null : onGenerateImage,
+                icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                label: Text(hasImage ? 'サムネ再生成' : 'AI画像生成'),
+              ),
+            ),
+          ],
+        ),
       ),
+    );
+  }
+
+  Widget _buildPlaceholderContent(ColorScheme colorScheme) {
+    return Container(
+      color: colorScheme.primaryContainer.withValues(alpha: 0.55),
       child: Center(
         child: Icon(
           Icons.restaurant_menu_rounded,
@@ -486,11 +546,7 @@ class _RatingChip extends StatelessWidget {
         color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
         borderRadius: BorderRadius.circular(999),
       ),
-      child: RecipeRatingStars(
-        rating: rating,
-        size: 16,
-        showEmptyStars: true,
-      ),
+      child: RecipeRatingStars(rating: rating, size: 16, showEmptyStars: true),
     );
   }
 }

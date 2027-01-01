@@ -412,6 +412,119 @@ void main() {
     expect(fakeFirestore.store.containsKey('users/user_1/recipes/r1'), isFalse);
   });
 
+  group('updateRecipeImage', () {
+    test('正常更新でメタデータと serverTimestamp が保存される', () async {
+      fakeFirestore.store['users/user_1/recipes/r1'] = {
+        'id': 'r1',
+        'title': 'ココアマフィン',
+      };
+
+      await repository.updateRecipeImage(
+        'user_1',
+        recipeId: 'r1',
+        imageUrl: '  https://example.com/r1.jpg  ',
+        imageStoragePath: '  users/user_1/recipes/r1_123.jpg  ',
+        imageSource: RecipeImageSource.aiGenerated,
+        imagePrompt: '自然光のマフィン写真',
+      );
+
+      final saved = fakeFirestore.store['users/user_1/recipes/r1']!;
+      expect(saved['imageUrl'], 'https://example.com/r1.jpg');
+      expect(saved['imageStoragePath'], 'users/user_1/recipes/r1_123.jpg');
+      expect(saved['imageSource'], RecipeImageSource.aiGenerated.value);
+      expect(saved['imagePrompt'], '自然光のマフィン写真');
+      expect(saved['updatedAt'], isA<FieldValue>());
+    });
+
+    test('imagePrompt は最大文字数で切り詰められ、空白のみは null になる', () async {
+      fakeFirestore.store['users/user_1/recipes/r1'] = {
+        'id': 'r1',
+        'title': 'カレー',
+      };
+
+      await repository.updateRecipeImage(
+        'user_1',
+        recipeId: 'r1',
+        imageUrl: 'https://example.com/r1.jpg',
+        imageStoragePath: 'users/user_1/recipes/r1.jpg',
+        imageSource: RecipeImageSource.aiGenerated,
+        imagePrompt: 'a' * (Recipe.maxImagePromptLength + 50),
+      );
+      expect(
+        (fakeFirestore.store['users/user_1/recipes/r1']!['imagePrompt']
+                as String)
+            .length,
+        Recipe.maxImagePromptLength,
+      );
+
+      await repository.updateRecipeImage(
+        'user_1',
+        recipeId: 'r1',
+        imageUrl: 'https://example.com/r1.jpg',
+        imageStoragePath: 'users/user_1/recipes/r1.jpg',
+        imageSource: RecipeImageSource.aiGenerated,
+        imagePrompt: '   ',
+      );
+      expect(
+        fakeFirestore.store['users/user_1/recipes/r1']!['imagePrompt'],
+        isNull,
+      );
+    });
+
+    test('不正な uid / recipeId / imageUrl / imageStoragePath は RecipeFailure を投げる', () async {
+      await expectLater(
+        repository.updateRecipeImage(
+          'bad/uid',
+          recipeId: 'r1',
+          imageUrl: 'https://example.com/r1.jpg',
+          imageStoragePath: 'users/bad/uid/recipes/r1.jpg',
+          imageSource: RecipeImageSource.aiGenerated,
+        ),
+        throwsA(isA<RecipeFailure>()),
+      );
+      await expectLater(
+        repository.updateRecipeImage(
+          'user_1',
+          recipeId: '..',
+          imageUrl: 'https://example.com/r1.jpg',
+          imageStoragePath: 'users/user_1/recipes/r1.jpg',
+          imageSource: RecipeImageSource.aiGenerated,
+        ),
+        throwsA(isA<RecipeFailure>()),
+      );
+      await expectLater(
+        repository.updateRecipeImage(
+          'user_1',
+          recipeId: 'r1',
+          imageUrl: 'http://example.com/insecure.jpg',
+          imageStoragePath: 'users/user_1/recipes/r1.jpg',
+          imageSource: RecipeImageSource.aiGenerated,
+        ),
+        throwsA(isA<RecipeFailure>()),
+      );
+      await expectLater(
+        repository.updateRecipeImage(
+          'user_1',
+          recipeId: 'r1',
+          imageUrl: 'https://example.com/r1.jpg',
+          imageStoragePath: 'users/other/recipes/r1.jpg',
+          imageSource: RecipeImageSource.aiGenerated,
+        ),
+        throwsA(isA<RecipeFailure>()),
+      );
+      await expectLater(
+        repository.updateRecipeImage(
+          'user_1',
+          recipeId: 'r1',
+          imageUrl: 'https://example.com/r1.jpg',
+          imageStoragePath: 'users/user_1/recipes/../secret.jpg',
+          imageSource: RecipeImageSource.aiGenerated,
+        ),
+        throwsA(isA<RecipeFailure>()),
+      );
+    });
+  });
+
   group('バリデーション', () {
     test('タイトルが空の場合に失敗する', () async {
       const invalid = Recipe(id: '', title: '   ');

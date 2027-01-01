@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:recipe_pocket/core/constants/firestore_collections.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe_validator.dart';
 
@@ -39,7 +40,7 @@ class RecipeRepository {
     String uid, {
     int? limit = defaultRecipesLimit,
   }) {
-    if (!_isValidDocumentId(uid)) {
+    if (!isValidDocumentId(uid)) {
       return Stream.error(const RecipeFailure('ユーザーIDが不正です。'));
     }
     Query<Map<String, dynamic>> query = _recipesCollection(
@@ -57,10 +58,10 @@ class RecipeRepository {
 
   /// 指定されたレシピ1件をリアルタイム購読する。
   Stream<Recipe?> watchRecipe(String uid, String recipeId) {
-    if (!_isValidDocumentId(uid)) {
+    if (!isValidDocumentId(uid)) {
       return Stream.error(const RecipeFailure('ユーザーIDが不正です。'));
     }
-    if (!_isValidDocumentId(recipeId)) {
+    if (!isValidDocumentId(recipeId)) {
       return Stream.error(const RecipeFailure('対象のレシピIDが不正です。'));
     }
     return _recipesCollection(uid).doc(recipeId).snapshots().map((doc) {
@@ -73,7 +74,7 @@ class RecipeRepository {
 
   /// 新規レシピを登録し、採番されたドキュメントIDを返す。
   Future<String> createRecipe(String uid, Recipe recipe) async {
-    if (!_isValidDocumentId(uid)) {
+    if (!isValidDocumentId(uid)) {
       throw const RecipeFailure('ユーザーIDが不正です。');
     }
     _validateForSave(recipe);
@@ -98,10 +99,10 @@ class RecipeRepository {
   /// `createdAt` やフォーム非編集項目（`cookedCount` / `lastCookedAt` /
   /// `folderIds` / `imageUrl` 等）を上書きしないよう部分更新を行う。
   Future<void> updateRecipe(String uid, Recipe recipe) async {
-    if (!_isValidDocumentId(uid)) {
+    if (!isValidDocumentId(uid)) {
       throw const RecipeFailure('ユーザーIDが不正です。');
     }
-    if (!_isValidDocumentId(recipe.id)) {
+    if (!isValidDocumentId(recipe.id)) {
       throw const RecipeFailure('更新対象のレシピが見つかりません。');
     }
     _validateForSave(recipe);
@@ -119,12 +120,60 @@ class RecipeRepository {
     }
   }
 
-  /// レシピを削除する。
-  Future<void> deleteRecipe(String uid, String recipeId) async {
-    if (!_isValidDocumentId(uid)) {
+  /// レシピのサムネイル画像メタデータのみを部分更新する。
+  Future<void> updateRecipeImage(
+    String uid, {
+    required String recipeId,
+    required String imageUrl,
+    required String imageStoragePath,
+    required RecipeImageSource imageSource,
+    String? imagePrompt,
+  }) async {
+    if (!isValidDocumentId(uid)) {
       throw const RecipeFailure('ユーザーIDが不正です。');
     }
-    if (!_isValidDocumentId(recipeId)) {
+    if (!isValidDocumentId(recipeId)) {
+      throw const RecipeFailure('更新対象のレシピが見つかりません。');
+    }
+    final normalizedUrl = imageUrl.trim();
+    if (!isSafeImageUrl(normalizedUrl)) {
+      throw const RecipeFailure('画像URLが不正です。');
+    }
+    final normalizedStoragePath = imageStoragePath.trim();
+    final expectedPrefix = 'users/$uid/recipes/';
+    if (normalizedStoragePath.isEmpty ||
+        !normalizedStoragePath.startsWith(expectedPrefix) ||
+        normalizedStoragePath.contains('..')) {
+      throw const RecipeFailure('画像保存パスが不正です。');
+    }
+    final trimmedPrompt = imagePrompt?.trim();
+    final safePrompt = (trimmedPrompt == null || trimmedPrompt.isEmpty)
+        ? null
+        : (trimmedPrompt.length > Recipe.maxImagePromptLength
+              ? trimmedPrompt.substring(0, Recipe.maxImagePromptLength)
+              : trimmedPrompt);
+
+    try {
+      await _recipesCollection(uid).doc(recipeId).update({
+        'imageUrl': normalizedUrl,
+        'imageStoragePath': normalizedStoragePath,
+        'imageSource': imageSource.value,
+        'imagePrompt': safePrompt,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    } on FirebaseException catch (e) {
+      throw _mapFirebaseException(e, fallback: 'サムネイル画像の更新に失敗しました。');
+    } catch (_) {
+      throw const RecipeFailure('サムネイル画像の更新に失敗しました。時間をおいて再試行してください。');
+    }
+  }
+
+  /// レシピを削除する。
+  Future<void> deleteRecipe(String uid, String recipeId) async {
+    if (!isValidDocumentId(uid)) {
+      throw const RecipeFailure('ユーザーIDが不正です。');
+    }
+    if (!isValidDocumentId(recipeId)) {
       throw const RecipeFailure('削除対象のレシピが見つかりません。');
     }
     try {
@@ -136,7 +185,8 @@ class RecipeRepository {
     }
   }
 
-  bool _isValidDocumentId(String id) {
+  /// Firestore のドキュメントID（UID や recipeId 等）として安全か検証する。
+  static bool isValidDocumentId(String id) {
     return id.isNotEmpty && !id.contains('/') && id != '.' && id != '..';
   }
 

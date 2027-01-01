@@ -11,14 +11,18 @@ import 'package:recipe_pocket/features/recipes/presentation/widgets/recipe_form_
 /// レシピの新規登録・編集画面。
 ///
 /// [initialRecipe] が `null` の場合は新規作成モードとして動作する。
+/// [prefillRecipe] が指定された場合は、その内容を初期値として新規作成モードで開く
+/// （レシピ本AI抽出結果の確認・微調整など）。
 class RecipeFormScreen extends ConsumerStatefulWidget {
   const RecipeFormScreen({
     super.key,
     this.initialRecipe,
+    this.prefillRecipe,
     this.initialSourceType = RecipeSourceType.manual,
   });
 
   final Recipe? initialRecipe;
+  final Recipe? prefillRecipe;
   final RecipeSourceType initialSourceType;
 
   bool get isEditing => initialRecipe != null;
@@ -42,8 +46,9 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
   void initState() {
     super.initState();
     _draft = RecipeFormDraft(
-      initialRecipe: widget.initialRecipe,
+      initialRecipe: widget.initialRecipe ?? widget.prefillRecipe,
       initialSourceType: widget.initialSourceType,
+      isPrefill: widget.initialRecipe == null && widget.prefillRecipe != null,
     );
   }
 
@@ -175,7 +180,11 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
       _allowPopWithoutConfirm = true;
       _draft.clearDirty();
       _showMessage('レシピを登録しました。');
-      context.pushReplacement(AppRoutes.recipeDetailPath(createdId));
+      if (widget.prefillRecipe != null) {
+        context.pop(createdId);
+      } else {
+        context.pushReplacement(AppRoutes.recipeDetailPath(createdId));
+      }
     }
   }
 

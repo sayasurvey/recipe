@@ -6,6 +6,7 @@ import 'package:recipe_pocket/core/router/app_router.dart';
 Future<void> showAddRecipeSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     showDragHandle: true,
     useSafeArea: true,
     builder: (sheetContext) => const _AddRecipeSheetBody(),
@@ -63,9 +64,13 @@ class _AddRecipeSheetBody extends StatelessWidget {
           _AddMethodTile(
             icon: Icons.camera_alt_outlined,
             title: '写真・レシピ本から取り込み',
-            subtitle: 'カメラや画像からAI OCRで自動抽出（Phase 3 予定）',
-            enabled: false,
-            badgeLabel: '準備中',
+            subtitle: 'カメラや写真からAIで材料・手順・サムネを作成',
+            enabled: true,
+            onTap: () {
+              final router = GoRouter.of(context);
+              Navigator.of(context).pop();
+              router.push(AppRoutes.recipeBookImport);
+            },
           ),
         ],
       ),

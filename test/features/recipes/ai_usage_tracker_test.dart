@@ -1,0 +1,192 @@
+// ignore_for_file: subtype_of_sealed_class
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:recipe_pocket/features/auth/domain/app_user.dart';
+import 'package:recipe_pocket/features/recipes/data/ai_usage_tracker.dart';
+
+class _FakeDocumentReference extends Fake
+    implements DocumentReference<Map<String, dynamic>> {
+  _FakeDocumentReference(this.path);
+
+  @override
+  final String path;
+}
+
+class _FakeCollectionReference extends Fake
+    implements CollectionReference<Map<String, dynamic>> {
+  @override
+  DocumentReference<Map<String, dynamic>> doc([String? path]) {
+    return _FakeDocumentReference('users/$path');
+  }
+}
+
+class _FakeDocumentSnapshot extends Fake
+    implements DocumentSnapshot<Map<String, dynamic>> {
+  _FakeDocumentSnapshot({required this.exists, this.rawData});
+
+  @override
+  final bool exists;
+  final Map<String, dynamic>? rawData;
+
+  @override
+  Map<String, dynamic>? data() => rawData;
+}
+
+class _FakeTransaction extends Fake implements Transaction {
+  _FakeTransaction(this._snapshot);
+
+  final _FakeDocumentSnapshot _snapshot;
+  Map<String, dynamic>? updatedData;
+  int updateCallCount = 0;
+
+  @override
+  Future<DocumentSnapshot<T>> get<T extends Object?>(
+    DocumentReference<T> documentReference,
+  ) async {
+    return _snapshot as DocumentSnapshot<T>;
+  }
+
+  @override
+  Transaction update(
+    DocumentReference<Object?> documentReference,
+    Map<Object, Object?> data,
+  ) {
+    updateCallCount++;
+    updatedData = data.cast<String, dynamic>();
+    return this;
+  }
+}
+
+class _FakeFirebaseFirestore extends Fake implements FirebaseFirestore {
+  _FakeFirebaseFirestore({
+    required this.snapshot,
+    this.shouldThrow = false,
+  });
+
+  final _FakeDocumentSnapshot snapshot;
+  final bool shouldThrow;
+  int runTransactionCount = 0;
+  _FakeTransaction? lastTransaction;
+
+  @override
+  CollectionReference<Map<String, dynamic>> collection(String collectionPath) {
+    return _FakeCollectionReference();
+  }
+
+  @override
+  Future<T> runTransaction<T>(
+    TransactionHandler<T> transactionHandler, {
+    Duration timeout = const Duration(seconds: 30),
+    int maxAttempts = 5,
+  }) async {
+    runTransactionCount++;
+    if (shouldThrow) {
+      throw FirebaseException(plugin: 'cloud_firestore', code: 'unavailable');
+    }
+    final tx = _FakeTransaction(snapshot);
+    lastTransaction = tx;
+    return transactionHandler(tx);
+  }
+}
+
+void main() {
+  final currentYearMonth = MonthlyAiUsage.currentEmpty().yearMonth;
+
+  test('同月の抽出回数・画像生成回数（count指定）を正しく加算する', () async {
+    final fakeDb = _FakeFirebaseFirestore(
+      snapshot: _FakeDocumentSnapshot(
+        exists: true,
+        rawData: {
+          'monthlyAiUsage': {
+            'yearMonth': currentYearMonth,
+            'extractCount': 2,
+            'imageGenCount': 5,
+            'nutritionCount': 1,
+          },
+        },
+      ),
+    );
+    final tracker = FirestoreAiUsageTracker(firestore: fakeDb);
+
+    await tracker.recordExtractUsage('u1');
+    final extractMap =
+        fakeDb.lastTransaction!.updatedData!['monthlyAiUsage']
+            as Map<String, dynamic>;
+    expect(extractMap['yearMonth'], currentYearMonth);
+    expect(extractMap['extractCount'], 3);
+    expect(extractMap['imageGenCount'], 5);
+    expect(extractMap['nutritionCount'], 1);
+
+    await tracker.recordImageGenUsage('u1', count: 3);
+    final imageMap =
+        fakeDb.lastTransaction!.updatedData!['monthlyAiUsage']
+            as Map<String, dynamic>;
+    expect(imageMap['extractCount'], 2);
+    expect(imageMap['imageGenCount'], 8);
+    expect(imageMap['nutritionCount'], 1);
+  });
+
+  test('月替わり時はカウントをリセットして新月分のみ記録する', () async {
+    final fakeDb = _FakeFirebaseFirestore(
+      snapshot: _FakeDocumentSnapshot(
+        exists: true,
+        rawData: {
+          'monthlyAiUsage': {
+            'yearMonth': '2020-01',
+            'extractCount': 50,
+            'imageGenCount': 40,
+            'nutritionCount': 10,
+          },
+        },
+      ),
+    );
+    final tracker = FirestoreAiUsageTracker(firestore: fakeDb);
+
+    await tracker.recordImageGenUsage('u1', count: 2);
+    final map =
+        fakeDb.lastTransaction!.updatedData!['monthlyAiUsage']
+            as Map<String, dynamic>;
+    expect(map['yearMonth'], currentYearMonth);
+    expect(map['extractCount'], 0);
+    expect(map['imageGenCount'], 2);
+    expect(map['nutritionCount'], 0);
+  });
+
+  test('ドキュメント未存在時は update を呼ばない', () async {
+    final fakeDb = _FakeFirebaseFirestore(
+      snapshot: _FakeDocumentSnapshot(exists: false),
+    );
+    final tracker = FirestoreAiUsageTracker(firestore: fakeDb);
+
+    await tracker.recordExtractUsage('u1');
+    expect(fakeDb.runTransactionCount, 1);
+    expect(fakeDb.lastTransaction!.updateCallCount, 0);
+  });
+
+  test('不正な uid や count <= 0 ではトランザクションを開始しない', () async {
+    final fakeDb = _FakeFirebaseFirestore(
+      snapshot: _FakeDocumentSnapshot(exists: true),
+    );
+    final tracker = FirestoreAiUsageTracker(firestore: fakeDb);
+
+    await tracker.recordExtractUsage('');
+    await tracker.recordExtractUsage('a/b');
+    await tracker.recordExtractUsage('..');
+    await tracker.recordImageGenUsage('u1', count: 0);
+    await tracker.recordImageGenUsage('u1', count: -1);
+
+    expect(fakeDb.runTransactionCount, 0);
+  });
+
+  test('トランザクション例外が発生しても呼び出し元へ投げずに握りつぶす', () async {
+    final fakeDb = _FakeFirebaseFirestore(
+      snapshot: _FakeDocumentSnapshot(exists: true),
+      shouldThrow: true,
+    );
+    final tracker = FirestoreAiUsageTracker(firestore: fakeDb);
+
+    await expectLater(tracker.recordExtractUsage('u1'), completes);
+    await expectLater(tracker.recordImageGenUsage('u1', count: 2), completes);
+  });
+}

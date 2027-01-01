@@ -33,20 +33,30 @@ final Uint8List _tinyPngBytes = Uint8List.fromList([
 ]);
 
 class _FakeWebRecipeFetcher implements WebRecipeFetcher {
-  _FakeWebRecipeFetcher({required this.result, this.referenceImage});
+  _FakeWebRecipeFetcher({
+    required this.result,
+    this.referenceImage,
+    this.error,
+  });
 
-  final FetchedWebRecipeData result;
-  final RecipePhotoInput? referenceImage;
+  FetchedWebRecipeData result;
+  RecipePhotoInput? referenceImage;
+  Object? error;
   int fetchCount = 0;
+  int referenceImageFetchCount = 0;
 
   @override
   Future<FetchedWebRecipeData> fetchRecipePage(String rawInput) async {
     fetchCount++;
+    if (error != null) {
+      throw error!;
+    }
     return result;
   }
 
   @override
   Future<RecipePhotoInput?> fetchReferenceImage(String imageUrl) async {
+    referenceImageFetchCount++;
     return referenceImage;
   }
 }
@@ -55,6 +65,8 @@ class _FakeRecipeAiService implements RecipeAiService {
   int webExtractCallCount = 0;
   int generateCallCount = 0;
   int lastReferencePhotoCount = 0;
+  Object? webExtractError;
+  Object? generateError;
 
   @override
   Future<List<ExtractedBookRecipe>> extractRecipesFromBookPhotos(
@@ -74,6 +86,9 @@ class _FakeRecipeAiService implements RecipeAiService {
     RecipePhotoInput? referencePhoto,
   }) async {
     webExtractCallCount++;
+    if (webExtractError != null) {
+      throw webExtractError!;
+    }
     return ExtractedBookRecipe(
       recipe: Recipe(
         id: '',
@@ -104,6 +119,9 @@ class _FakeRecipeAiService implements RecipeAiService {
   }) async {
     generateCallCount++;
     lastReferencePhotoCount = referencePhotos.length;
+    if (generateError != null) {
+      throw generateError!;
+    }
     return GeneratedRecipeImage(
       bytes: _tinyPngBytes,
       mimeType: 'image/png',
@@ -196,6 +214,8 @@ Widget _buildTestApp({
   required _FakeRecipeRepository repository,
   required _FakeRecipeImageStorage storage,
   required _FakeAiUsageTracker tracker,
+  MonthlyAiUsage? monthlyAiUsage,
+  Object? createRoutePopValue,
 }) {
   final router = GoRouter(
     initialLocation: AppRoutes.recipeUrlImport,
@@ -212,8 +232,11 @@ Widget _buildTestApp({
       ),
       GoRoute(
         path: AppRoutes.recipeCreate,
-        builder: (context, state) => const Scaffold(
-          body: Text('編集フォーム'),
+        builder: (context, state) => Scaffold(
+          body: TextButton(
+            onPressed: () => context.pop(createRoutePopValue ?? 'saved_from_form'),
+            child: const Text('編集フォーム保存して戻る'),
+          ),
         ),
       ),
     ],
@@ -230,7 +253,7 @@ Widget _buildTestApp({
             uid: 'user_1',
             displayName: 'Tester',
             email: 'test@example.com',
-            monthlyAiUsage: MonthlyAiUsage.currentEmpty(),
+            monthlyAiUsage: monthlyAiUsage ?? MonthlyAiUsage.currentEmpty(),
           ),
         ),
       ),
@@ -405,5 +428,272 @@ void main() {
     );
     expect(find.text('AIで抽出'), findsOneWidget);
     expect(find.text('YouTubeの絶品パスタ'), findsOneWidget);
+  });
+
+  testWidgets('無効なURL入力時はエラーを表示し、クリアボタンで入力を消去できる', (tester) async {
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://example.com',
+        site: SupportedRecipeSite.other,
+      ),
+    );
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: _FakeRecipeAiService(),
+        repository: _FakeRecipeRepository(),
+        storage: _FakeRecipeImageStorage(),
+        tracker: _FakeAiUsageTracker(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'not a url');
+    await tester.pump();
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('有効なURL（https://）を入力してください。'), findsOneWidget);
+    expect(fetcher.fetchCount, 0);
+
+    await tester.tap(find.byTooltip('クリア'));
+    await tester.pump();
+    expect(find.text('not a url'), findsNothing);
+  });
+
+  testWidgets('WebRecipeExtractorFailure / RecipeAiFailure を表示する', (tester) async {
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://example.com',
+        site: SupportedRecipeSite.other,
+      ),
+      error: const WebRecipeExtractorFailure('アクセスが拒否されました', code: 'access_denied'),
+    );
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: _FakeRecipeAiService(),
+        repository: _FakeRecipeRepository(),
+        storage: _FakeRecipeImageStorage(),
+        tracker: _FakeAiUsageTracker(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'https://example.com/r');
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pumpAndSettle();
+    expect(find.text('アクセスが拒否されました'), findsOneWidget);
+  });
+
+  testWidgets('参照画像スイッチ OFF 時は遅延取得せず referencePhotos が空になる', (tester) async {
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://cookpad.com/jp/recipes/123',
+        site: SupportedRecipeSite.cookpad,
+        structuredRecipe: Recipe(
+          id: '',
+          title: '唐揚げ',
+          sourceType: RecipeSourceType.web,
+          sourceUrl: 'https://cookpad.com/jp/recipes/123',
+          servings: 2,
+          ingredients: [Ingredient(id: 'ing_1', name: '鶏もも肉', amount: '300g')],
+          steps: [RecipeStep(order: 1, instruction: '揚げる')],
+        ),
+        previewImageUrl: 'https://img.example.com/karaage.png',
+      ),
+      referenceImage: RecipePhotoInput(bytes: _tinyPngBytes, mimeType: 'image/png'),
+    );
+    final ai = _FakeRecipeAiService();
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: ai,
+        repository: _FakeRecipeRepository(),
+        storage: _FakeRecipeImageStorage(),
+        tracker: _FakeAiUsageTracker(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://cookpad.com/jp/recipes/123',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    // 抽出時点では参照画像をダウンロードしていない（遅延取得）
+    expect(fetcher.referenceImageFetchCount, 0);
+
+    await tester.scrollUntilVisible(
+      find.text('サイト・動画の画像を参考にする'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('サイト・動画の画像を参考にする'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('サイト・動画の画像を参考にする'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('サムネを生成').first,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('サムネを生成').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('サムネを生成').first);
+    await tester.pumpAndSettle();
+
+    expect(fetcher.referenceImageFetchCount, 0);
+    expect(ai.generateCallCount, 1);
+    expect(ai.lastReferencePhotoCount, 0);
+  });
+
+  testWidgets('再取得ダイアログでキャンセル時は保持し、再取得失敗時は古い結果をクリアする', (tester) async {
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://cookpad.com/jp/recipes/123',
+        site: SupportedRecipeSite.cookpad,
+        structuredRecipe: Recipe(
+          id: '',
+          title: '初回レシピ',
+          sourceType: RecipeSourceType.web,
+          sourceUrl: 'https://cookpad.com/jp/recipes/123',
+          servings: 2,
+          ingredients: [Ingredient(id: 'ing_1', name: '塩', amount: '少々')],
+          steps: [RecipeStep(order: 1, instruction: '混ぜる')],
+        ),
+      ),
+    );
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: _FakeRecipeAiService(),
+        repository: _FakeRecipeRepository(),
+        storage: _FakeRecipeImageStorage(),
+        tracker: _FakeAiUsageTracker(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://cookpad.com/jp/recipes/123',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pumpAndSettle();
+    expect(find.text('もう一度読み取る'), findsOneWidget);
+
+    // キャンセル
+    await tester.tap(find.text('もう一度読み取る'));
+    await tester.pumpAndSettle();
+    expect(find.text('レシピを再取得しますか？'), findsOneWidget);
+    await tester.tap(find.text('キャンセル'));
+    await tester.pumpAndSettle();
+    expect(fetcher.fetchCount, 1);
+
+    // 再取得して失敗
+    fetcher.error = const WebRecipeExtractorFailure('再取得失敗');
+    await tester.tap(find.text('もう一度読み取る'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('再取得する'));
+    await tester.pumpAndSettle();
+
+    expect(fetcher.fetchCount, 2);
+    expect(find.text('再取得失敗'), findsOneWidget);
+    // 古い抽出結果がクリアされていること
+    expect(find.text('初回レシピ'), findsNothing);
+  });
+
+  testWidgets('月次抽出上限警告が警告カードに表示される', (tester) async {
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://www.youtube.com/watch?v=test123',
+        site: SupportedRecipeSite.youtube,
+        cleanedText: '動画タイトル: パスタ',
+      ),
+    );
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: _FakeRecipeAiService(),
+        repository: _FakeRecipeRepository(),
+        storage: _FakeRecipeImageStorage(),
+        tracker: _FakeAiUsageTracker(),
+        monthlyAiUsage: MonthlyAiUsage(
+          yearMonth: MonthlyAiUsage.currentEmpty().yearMonth,
+          extractCount: AiConfig.monthlyExtractSoftLimit,
+          imageGenCount: 0,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://www.youtube.com/watch?v=test123',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AiConfig.extractSoftLimitWarning), findsOneWidget);
+  });
+
+  testWidgets('サムネイル生成失敗時にエラーメッセージを表示する', (tester) async {
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://cookpad.com/jp/recipes/123',
+        site: SupportedRecipeSite.cookpad,
+        structuredRecipe: Recipe(
+          id: '',
+          title: 'ハンバーグ',
+          sourceType: RecipeSourceType.web,
+          sourceUrl: 'https://cookpad.com/jp/recipes/123',
+          servings: 2,
+          ingredients: [Ingredient(id: 'ing_1', name: '合挽き肉', amount: '300g')],
+          steps: [RecipeStep(order: 1, instruction: '焼く')],
+        ),
+      ),
+    );
+    final ai = _FakeRecipeAiService()
+      ..generateError = const RecipeAiFailure('画像生成エラー発生');
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: ai,
+        repository: _FakeRecipeRepository(),
+        storage: _FakeRecipeImageStorage(),
+        tracker: _FakeAiUsageTracker(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://cookpad.com/jp/recipes/123',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('サムネを生成').first,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('サムネを生成').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('サムネを生成').first);
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('画像生成エラー発生'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('画像生成エラー発生'), findsOneWidget);
   });
 }

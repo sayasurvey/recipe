@@ -6,6 +6,7 @@ import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_import_helpers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 
 /// 抽出済みレシピ1件分のプレビュー状態。
@@ -720,21 +721,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     state = state.copyWith(candidates: next);
   }
 
-  String? _checkMonthlyExtractLimit() {
-    final usage = ref.read(currentAppUserProvider).value?.monthlyAiUsage;
-    if (usage != null &&
-        usage.extractCount >= AiConfig.monthlyExtractSoftLimit) {
-      return AiConfig.extractSoftLimitWarning;
-    }
-    return null;
-  }
+  String? _checkMonthlyExtractLimit() => checkMonthlyExtractLimit(ref);
 
-  String? _checkMonthlyImageGenLimit() {
-    final usage = ref.read(currentAppUserProvider).value?.monthlyAiUsage;
-    if (usage != null &&
-        usage.imageGenCount >= AiConfig.monthlyImageGenSoftLimit) {
-      return AiConfig.imageGenSoftLimitWarning;
-    }
-    return null;
-  }
+  String? _checkMonthlyImageGenLimit() => checkMonthlyImageGenLimit(ref);
 }

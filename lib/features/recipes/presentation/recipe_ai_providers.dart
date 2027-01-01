@@ -42,7 +42,9 @@ final imagePickerProvider = Provider<ImagePicker>((ref) {
 
 /// [WebRecipeFetcher] の Provider（テスト時にオーバーライド可能）。
 final webRecipeFetcherProvider = Provider<WebRecipeFetcher>((ref) {
-  return HttpWebRecipeFetcher();
+  final fetcher = HttpWebRecipeFetcher();
+  ref.onDispose(fetcher.close);
+  return fetcher;
 });
 
 /// 生成済みサムネイルを Cloud Storage へ保存し、レシピドキュメントを更新するヘルパー。

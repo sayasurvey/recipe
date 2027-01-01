@@ -177,7 +177,7 @@ ExtractedBookRecipe parseWebRecipeJson(
   );
 }
 
-List<Ingredient> _parseIngredientsList(dynamic raw) {
+List<Ingredient> _parseIngredientsList(dynamic raw, {String? logContext}) {
   final rawIngredients = raw as List<dynamic>? ?? const [];
   final ingredients = <Ingredient>[];
   var ingSeq = 0;
@@ -199,13 +199,19 @@ List<Ingredient> _parseIngredientsList(dynamic raw) {
       ),
     );
     if (ingredients.length >= Recipe.maxIngredients) {
+      if (kDebugMode && rawIngredients.length > Recipe.maxIngredients) {
+        debugPrint(
+          '${logContext ?? 'parseIngredientsList'} truncated ingredients '
+          '(original=${rawIngredients.length})',
+        );
+      }
       break;
     }
   }
   return ingredients;
 }
 
-List<RecipeStep> _parseStepsList(dynamic raw) {
+List<RecipeStep> _parseStepsList(dynamic raw, {String? logContext}) {
   final rawSteps = raw as List<dynamic>? ?? const [];
   final steps = <RecipeStep>[];
   for (final rawStep in rawSteps) {
@@ -227,6 +233,12 @@ List<RecipeStep> _parseStepsList(dynamic raw) {
       ),
     );
     if (steps.length >= Recipe.maxSteps) {
+      if (kDebugMode && rawSteps.length > Recipe.maxSteps) {
+        debugPrint(
+          '${logContext ?? 'parseStepsList'} truncated steps '
+          '(original=${rawSteps.length})',
+        );
+      }
       break;
     }
   }
@@ -240,7 +252,7 @@ double _parseServings(dynamic rawServings) {
       rawServings <= Recipe.maxServings) {
     return rawServings.toDouble();
   }
-  return 2;
+  return AiConfig.defaultRecipeServings;
 }
 
 int? _parseCookingTime(dynamic rawCookingTime) {
@@ -474,82 +486,16 @@ List<ExtractedBookRecipe> parseBookRecipesJson(
       continue;
     }
 
-    final rawIngredients = rawItem['ingredients'] as List<dynamic>? ?? const [];
-    final ingredients = <Ingredient>[];
-    var ingSeq = 0;
-    var truncatedIngredients = false;
-    for (final rawIng in rawIngredients) {
-      if (rawIng is! Map<String, dynamic>) {
-        continue;
-      }
-      final name = nullableTrimmedText(rawIng['name']?.toString());
-      if (name == null) {
-        continue;
-      }
-      ingSeq++;
-      final amount = (rawIng['amount']?.toString() ?? '').trim();
-      ingredients.add(
-        Ingredient(
-          id: 'ing_$ingSeq',
-          name: truncateText(name, Recipe.maxIngredientNameLength),
-          amount: truncateText(amount, Recipe.maxIngredientAmountLength),
-        ),
-      );
-      if (ingredients.length >= Recipe.maxIngredients) {
-        truncatedIngredients = rawIngredients.length > Recipe.maxIngredients;
-        break;
-      }
-    }
-
-    final rawSteps = rawItem['steps'] as List<dynamic>? ?? const [];
-    final steps = <RecipeStep>[];
-    var truncatedSteps = false;
-    for (final rawStep in rawSteps) {
-      if (rawStep is! Map<String, dynamic>) {
-        continue;
-      }
-      final instruction = nullableTrimmedText(rawStep['instruction']?.toString());
-      if (instruction == null) {
-        continue;
-      }
-      final note = nullableTrimmedText(rawStep['note']?.toString());
-      steps.add(
-        RecipeStep(
-          order: steps.length + 1,
-          instruction: truncateText(instruction, Recipe.maxStepInstructionLength),
-          note: note == null
-              ? null
-              : truncateText(note, Recipe.maxStepNoteLength),
-        ),
-      );
-      if (steps.length >= Recipe.maxSteps) {
-        truncatedSteps = rawSteps.length > Recipe.maxSteps;
-        break;
-      }
-    }
-    if (kDebugMode && (truncatedIngredients || truncatedSteps)) {
-      debugPrint(
-        'parseBookRecipesJson truncated items for "$title" '
-        '(ingredients=$truncatedIngredients, steps=$truncatedSteps)',
-      );
-    }
-
-    final rawServings = rawItem['servings'];
-    double servings = 2;
-    if (rawServings is num &&
-        rawServings.isFinite &&
-        rawServings > 0 &&
-        rawServings <= Recipe.maxServings) {
-      servings = rawServings.toDouble();
-    }
-
-    final rawCookingTime = rawItem['cookingTimeMinutes'];
-    int? cookingTimeMinutes;
-    if (rawCookingTime is num &&
-        rawCookingTime >= 0 &&
-        rawCookingTime <= Recipe.maxCookingTimeMinutes) {
-      cookingTimeMinutes = rawCookingTime.toInt();
-    }
+    final ingredients = _parseIngredientsList(
+      rawItem['ingredients'],
+      logContext: 'parseBookRecipesJson("$title")',
+    );
+    final steps = _parseStepsList(
+      rawItem['steps'],
+      logContext: 'parseBookRecipesJson("$title")',
+    );
+    final servings = _parseServings(rawItem['servings']);
+    final cookingTimeMinutes = _parseCookingTime(rawItem['cookingTimeMinutes']);
 
     final extractedPage = nullableTrimmedText(
       rawItem['sourceBookPage']?.toString(),
@@ -643,7 +589,13 @@ String truncateText(String value, int maxLength) {
   return value.substring(0, maxLength);
 }
 
-/// プロンプトの `<user_data>` デリミタ脱出を防ぐため `<` / `>` をエスケープする。
+/// プロンプトの `<user_data>` デリミタ脱出や制御文字混入を防ぐ。
+///
+/// 改行・タブ以外の ASCII 制御文字を除去し、`<` / `>` をエスケープする。
 String sanitizePromptData(String value) {
-  return value.replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  final withoutControlChars = value.replaceAll(
+    RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]'),
+    '',
+  );
+  return withoutControlChars.replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }

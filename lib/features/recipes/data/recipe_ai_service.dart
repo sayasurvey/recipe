@@ -44,12 +44,12 @@ class GeneratedRecipeImage {
   final String prompt;
 }
 
-/// レシピ本写真から抽出された1件分のレシピ情報。
+/// AI で抽出された1件分のレシピ情報（レシピ本・Web/YouTube 共通）。
 ///
 /// サムネイル生成の精度を高めるため、[Recipe] に含まれない [description] や
 /// [visualHint] を補助情報として保持する。
-class ExtractedBookRecipe {
-  const ExtractedBookRecipe({
+class ExtractedRecipe {
+  const ExtractedRecipe({
     required this.recipe,
     this.description,
     this.visualHint,
@@ -59,6 +59,9 @@ class ExtractedBookRecipe {
   final String? description;
   final String? visualHint;
 }
+
+/// 既存コードとの互換性のためのエイリアス。
+typedef ExtractedBookRecipe = ExtractedRecipe;
 
 /// レシピ抽出・画像生成を行う AI サービスの抽象インターフェース。
 ///

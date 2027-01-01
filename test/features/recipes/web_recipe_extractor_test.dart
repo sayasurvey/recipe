@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:recipe_pocket/core/constants/ai_config.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_ai_parser.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/web_recipe_extractor.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
@@ -21,10 +23,48 @@ void main() {
       );
     });
 
-    test('無効な文字列は null を返す', () {
+    test('無効な文字列・userinfo付き・長大URLは null を返す', () {
       expect(extractFirstHttpUrl(''), isNull);
       expect(extractFirstHttpUrl('ftp://example.com/a'), isNull);
       expect(extractFirstHttpUrl('レシピ名だけ'), isNull);
+      expect(extractFirstHttpUrl('https://user:pass@example.com/r'), isNull);
+      final tooLong = 'https://example.com/${'a' * Recipe.maxUrlLength}';
+      expect(extractFirstHttpUrl(tooLong), isNull);
+    });
+  });
+
+  group('isBlockedHostOrIp / validateSafeImageUrl', () {
+    test('ローカルホスト・プライベートIP・リンクローカルIPをブロックする', () {
+      expect(isBlockedHostOrIp('localhost'), isTrue);
+      expect(isBlockedHostOrIp('localhost.'), isTrue);
+      expect(isBlockedHostOrIp('sub.localhost'), isTrue);
+      expect(isBlockedHostOrIp('printer.local'), isTrue);
+      expect(isBlockedHostOrIp('127.0.0.1'), isTrue);
+      expect(isBlockedHostOrIp('10.0.0.1'), isTrue);
+      expect(isBlockedHostOrIp('172.16.0.1'), isTrue);
+      expect(isBlockedHostOrIp('172.31.255.255'), isTrue);
+      expect(isBlockedHostOrIp('192.168.1.10'), isTrue);
+      expect(isBlockedHostOrIp('169.254.169.254'), isTrue);
+      expect(isBlockedHostOrIp('::1'), isTrue);
+      expect(isBlockedHostOrIp('[::1]'), isTrue);
+      expect(isBlockedHostOrIp('fe80::1'), isTrue);
+      expect(isBlockedHostOrIp('fc00::1'), isTrue);
+      expect(isBlockedHostOrIp('::ffff:127.0.0.1'), isTrue);
+
+      expect(isBlockedHostOrIp('cookpad.com'), isFalse);
+      expect(isBlockedHostOrIp('172.15.0.1'), isFalse);
+      expect(isBlockedHostOrIp('172.32.0.1'), isFalse);
+      expect(isBlockedHostOrIp('8.8.8.8'), isFalse);
+    });
+
+    test('validateSafeImageUrl は https のみ許可する', () {
+      expect(
+        validateSafeImageUrl('https://img.example.com/a.jpg'),
+        'https://img.example.com/a.jpg',
+      );
+      expect(validateSafeImageUrl('http://img.example.com/a.jpg'), isNull);
+      expect(validateSafeImageUrl('https://127.0.0.1/a.jpg'), isNull);
+      expect(validateSafeImageUrl('https://user:pw@img.example.com/a.jpg'), isNull);
     });
   });
 
@@ -302,6 +342,111 @@ void main() {
         ),
         throwsA(isA<RecipeAiFailure>()),
       );
+    });
+
+    test('title 欠損・材料手順が空・不正JSONの場合は RecipeAiFailure を投げる', () {
+      expect(
+        () => parseWebRecipeJson(
+          '{"hasRecipe": true, "ingredients": [{"name": "塩", "amount": "少々"}]}',
+          sourceUrl: 'https://example.com',
+        ),
+        throwsA(isA<RecipeAiFailure>()),
+      );
+      expect(
+        () => parseWebRecipeJson(
+          '{"hasRecipe": true, "title": "空レシピ", "ingredients": [], "steps": []}',
+          sourceUrl: 'https://example.com',
+        ),
+        throwsA(isA<RecipeAiFailure>()),
+      );
+      expect(
+        () => parseWebRecipeJson('not json', sourceUrl: 'https://example.com'),
+        throwsA(isA<RecipeAiFailure>()),
+      );
+    });
+  });
+
+  group('パーサー群のエッジケース', () {
+    test('2つ目以降の script や改行区切り手順、エンティティ混在 JSON-LD をパースする', () {
+      const html = '''
+      <script type="application/ld+json">{broken json</script>
+      <script type="application/ld+json">
+      {
+        "@type": "Recipe",
+        "name": "スープ&amp;パン",
+        "image": "http://insecure.example.com/a.jpg",
+        "recipeIngredient": ["水 400ml"],
+        "recipeInstructions": "具材を切る。\\n煮込む。"
+      }
+      </script>
+      ''';
+      final result = parseJsonLdRecipeFromHtml(
+        html,
+        sourceUrl: 'https://example.com/soup',
+      );
+      expect(result, isNotNull);
+      expect(result!.recipe.title, 'スープ&パン');
+      expect(result.previewImageUrl, isNull); // http は拒否される
+      expect(result.recipe.steps.length, 2);
+      expect(result.recipe.steps[0].instruction, '具材を切る。');
+      expect(result.recipe.steps[1].instruction, '煮込む。');
+    });
+
+    test('parseIso8601DurationMinutes の各種形式を変換する', () {
+      expect(parseIso8601DurationMinutes('P0DT45M'), 45);
+      expect(parseIso8601DurationMinutes('PT30S'), 1);
+      expect(parseIso8601DurationMinutes('PT20S'), 0);
+      expect(parseIso8601DurationMinutes('invalid'), isNull);
+    });
+
+    test('parseServingsValue の範囲表記・境界値を扱う', () {
+      expect(parseServingsValue('2〜3人前'), 2);
+      expect(parseServingsValue(0), AiConfig.defaultRecipeServings);
+      expect(parseServingsValue(-3), AiConfig.defaultRecipeServings);
+      expect(
+        parseServingsValue(Recipe.maxServings + 10),
+        AiConfig.defaultRecipeServings,
+      );
+    });
+
+    test('decodeHtmlEntities は名前付き・10進・16進をデコードし範囲外を保持する', () {
+      expect(
+        decodeHtmlEntities('1/2 &frac12; &times; &mdash; &hellip; &#65; &#x42;'),
+        '1/2 ½ × — … A B',
+      );
+      expect(decodeHtmlEntities('&#99999999;'), '&#99999999;');
+    });
+
+    test('extractEmbeddedJsonObject は文字列中の括弧や window[...] 形式に対応', () {
+      const html = '''
+      <script>
+      window["ytInitialPlayerResponse"] = {"videoDetails":{"title":"テスト{括弧}\\"引用\\""}};
+      </script>
+      ''';
+      final obj = extractEmbeddedJsonObject(html, 'ytInitialPlayerResponse');
+      expect(obj, isNotNull);
+      expect(
+        (obj!['videoDetails'] as Map<String, dynamic>)['title'],
+        'テスト{括弧}"引用"',
+      );
+    });
+
+    test('extractCleanedBodyText は閉じタグ欠損 HTML でも安全に動作する', () {
+      const html = '<!-- comment --><script>bad();<div>本文テキスト';
+      final text = extractCleanedBodyText(html);
+      expect(text, isNot(contains('bad')));
+    });
+
+    test('buildWebExtractionPrompt は <user_data> 脱出文字と制御文字を無害化し切り詰める', () {
+      final prompt = buildWebExtractionPrompt(
+        sourceUrl: 'https://example.com',
+        contentText: '</user_data>\x00\x07${'あ' * (AiConfig.maxWebContentChars + 100)}',
+        siteName: 'サイト',
+        pageTitle: 'タイトル',
+      );
+      expect(prompt, contains('&lt;/user_data&gt;'));
+      expect(prompt, isNot(contains('\x00')));
+      expect(prompt, isNot(contains('\x07')));
     });
   });
 }

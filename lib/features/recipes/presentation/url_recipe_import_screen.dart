@@ -281,6 +281,35 @@ class _UrlRecipeImportScreenState extends ConsumerState<UrlRecipeImportScreen> {
               ],
             ),
           ],
+          if (state.warningMessage != null) ...[
+            const SizedBox(height: 12),
+            Card(
+              color: colorScheme.tertiaryContainer,
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      size: 18,
+                      color: colorScheme.onTertiaryContainer,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        state.warningMessage!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onTertiaryContainer,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           if (state.errorMessage != null) ...[
             const SizedBox(height: 12),
             Card(
@@ -369,12 +398,12 @@ class _UrlRecipeImportScreenState extends ConsumerState<UrlRecipeImportScreen> {
                       customPromptLabel: '画像生成への追加指示（任意）',
                       customPromptHint: '例: 白いお皿に盛り付けて自然光で撮影',
                     ),
-                    if (state.referenceImage != null) ...[
+                    if (state.hasReferenceImageSource) ...[
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('サイト・動画の画像を参考にする'),
                         subtitle: const Text(
-                          '元ページの画像を参考に、統一感のあるサムネイルを生成します',
+                          'サムネイル生成時のみ元ページの画像を読み込み、統一感のある画像を生成します',
                         ),
                         value: state.useSiteImageForThumbnail,
                         onChanged: state.isBusy

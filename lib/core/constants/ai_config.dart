@@ -78,6 +78,12 @@ class AiConfig {
   /// Web リダイレクト追跡の最大回数。
   static const int maxWebRedirects = 5;
 
+  /// YouTube oEmbed レスポンス読み込みの最大バイト数（128KB）。
+  static const int maxYouTubeOEmbedBytes = 128 * 1024;
+
+  /// レシピ抽出時に人数が不明・不正な場合の既定人数。
+  static const double defaultRecipeServings = 2;
+
   /// 月次画像生成のソフトリミット（仕様書 6.1 想定 45枚/月 に基づく安全目安）。
   static const int monthlyImageGenSoftLimit = 60;
 

@@ -1,11 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
-import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/data/web_recipe_extractor.dart';
 import 'package:recipe_pocket/features/recipes/presentation/book_recipe_import_controller.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_import_helpers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 
 const Object _unset = Object();
@@ -16,6 +16,7 @@ class UrlRecipeImportState {
     this.detectedSite,
     this.sourceUrl,
     this.candidate,
+    this.previewImageUrl,
     this.referenceImage,
     this.usedJsonLd = false,
     this.selectedStyle = RecipeImageStyle.naturalPhoto,
@@ -23,12 +24,18 @@ class UrlRecipeImportState {
     this.isExtracting = false,
     this.isSaving = false,
     this.statusMessage,
+    this.warningMessage,
     this.errorMessage,
   });
 
   final SupportedRecipeSite? detectedSite;
   final String? sourceUrl;
   final ExtractedCandidateState? candidate;
+
+  /// 抽出元ページから取得した参照画像の URL（サムネイル生成時に遅延取得する）。
+  final String? previewImageUrl;
+
+  /// サムネイル生成時に遅延取得・圧縮した参照画像キャッシュ。
   final RecipePhotoInput? referenceImage;
 
   /// JSON-LD 構造化データから直接抽出できた場合は `true`（Gemini 抽出スキップ）。
@@ -37,18 +44,29 @@ class UrlRecipeImportState {
   final bool useSiteImageForThumbnail;
   final bool isExtracting;
   final bool isSaving;
+
+  /// 進行中処理のステータスメッセージ（インジケーター付きで表示）。
   final String? statusMessage;
+
+  /// 月次上限目安超過などの警告メッセージ（エラーや進行中状態と分離して表示）。
+  final String? warningMessage;
+
+  /// エラーメッセージ。
   final String? errorMessage;
 
   bool get isGeneratingImage => candidate?.isGeneratingImage ?? false;
   bool get isBusy => isExtracting || isGeneratingImage || isSaving;
-  bool get canSave =>
-      candidate != null && !candidate!.isSaved && !isBusy;
+  bool get canSave => candidate != null && !candidate!.isSaved && !isBusy;
+
+  /// サムネイル生成時に参照画像の利用スイッチを表示すべきかどうか。
+  bool get hasReferenceImageSource =>
+      previewImageUrl != null || referenceImage != null;
 
   UrlRecipeImportState copyWith({
     Object? detectedSite = _unset,
     Object? sourceUrl = _unset,
     Object? candidate = _unset,
+    Object? previewImageUrl = _unset,
     Object? referenceImage = _unset,
     bool? usedJsonLd,
     RecipeImageStyle? selectedStyle,
@@ -56,6 +74,7 @@ class UrlRecipeImportState {
     bool? isExtracting,
     bool? isSaving,
     Object? statusMessage = _unset,
+    Object? warningMessage = _unset,
     Object? errorMessage = _unset,
   }) {
     return UrlRecipeImportState(
@@ -68,6 +87,9 @@ class UrlRecipeImportState {
       candidate: identical(candidate, _unset)
           ? this.candidate
           : candidate as ExtractedCandidateState?,
+      previewImageUrl: identical(previewImageUrl, _unset)
+          ? this.previewImageUrl
+          : previewImageUrl as String?,
       referenceImage: identical(referenceImage, _unset)
           ? this.referenceImage
           : referenceImage as RecipePhotoInput?,
@@ -80,6 +102,9 @@ class UrlRecipeImportState {
       statusMessage: identical(statusMessage, _unset)
           ? this.statusMessage
           : statusMessage as String?,
+      warningMessage: identical(warningMessage, _unset)
+          ? this.warningMessage
+          : warningMessage as String?,
       errorMessage: identical(errorMessage, _unset)
           ? this.errorMessage
           : errorMessage as String?,
@@ -115,6 +140,7 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
   /// 入力 URL（または共有テキスト）からレシピを取得・抽出する。
   ///
   /// JSON-LD が含まれているサイトは Gemini テキスト抽出をスキップしトークンを節約する。
+  /// 参照画像のダウンロードはサムネイル生成時のみ遅延実行する（帯域・メモリ・コスト節約）。
   /// 課金対象のサムネイル画像生成は仕様書 6.2 に従い、ユーザーの明示操作時のみ実行する。
   Future<void> extractFromUrl(String rawInput) async {
     if (state.isBusy) {
@@ -124,17 +150,23 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
     final normalizedUrl = extractFirstHttpUrl(rawInput);
     if (normalizedUrl == null) {
       state = state.copyWith(
-        errorMessage: '有効なURL（http:// または https://）を入力してください。',
+        errorMessage: '有効なURL（https://）を入力してください。',
       );
       return;
     }
 
     final site = detectRecipeSite(Uri.parse(normalizedUrl));
+    // 再取得失敗時に古い結果と新しいエラーが混在しないよう、開始時点で抽出結果をクリアする
     state = state.copyWith(
       detectedSite: site,
       sourceUrl: normalizedUrl,
+      candidate: null,
+      previewImageUrl: null,
+      referenceImage: null,
+      usedJsonLd: false,
       isExtracting: true,
       errorMessage: null,
+      warningMessage: null,
       statusMessage: '${site.label}からレシピ情報を取得しています...',
     );
 
@@ -145,24 +177,15 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
         return;
       }
 
-      // 参照画像（JSON-LD image / og:image / YouTube サムネイル）はベストエフォートで取得
-      RecipePhotoInput? refImage;
-      if (fetched.previewImageUrl != null) {
-        refImage = await fetcher.fetchReferenceImage(fetched.previewImageUrl!);
-        if (!ref.mounted) {
-          return;
-        }
-      }
-
       final structured = fetched.structuredRecipe;
       if (structured != null) {
         state = state.copyWith(
           detectedSite: fetched.site,
           sourceUrl: fetched.sourceUrl,
-          referenceImage: refImage,
+          previewImageUrl: fetched.previewImageUrl,
           usedJsonLd: true,
           candidate: ExtractedCandidateState(
-            extracted: ExtractedBookRecipe(
+            extracted: ExtractedRecipe(
               recipe: structured,
               description: fetched.description,
               visualHint: fetched.visualHint,
@@ -184,11 +207,10 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
         return;
       }
 
-      final usageWarning = _checkMonthlyExtractLimit();
+      final usageWarning = checkMonthlyExtractLimit(ref);
       state = state.copyWith(
-        statusMessage: usageWarning != null
-            ? 'AIでレシピ内容を構造化しています...（$usageWarning）'
-            : 'AIでレシピ内容を構造化しています...',
+        statusMessage: 'AIでレシピ内容を構造化しています...',
+        warningMessage: usageWarning,
       );
 
       final extracted = await ref
@@ -198,12 +220,11 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
             contentText: contentText,
             siteName: fetched.site.label,
             pageTitle: fetched.pageTitle,
-            referencePhoto: refImage,
           );
-      final uid = await resolveCurrentUid(ref);
-      if (uid != null) {
-        await ref.read(aiUsageTrackerProvider).recordExtractUsage(uid);
+      if (!ref.mounted) {
+        return;
       }
+      await recordExtractUsageBestEffort(ref);
       if (!ref.mounted) {
         return;
       }
@@ -211,7 +232,7 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
       state = state.copyWith(
         detectedSite: fetched.site,
         sourceUrl: fetched.sourceUrl,
-        referenceImage: refImage,
+        previewImageUrl: fetched.previewImageUrl,
         usedJsonLd: false,
         candidate: ExtractedCandidateState(extracted: extracted),
         isExtracting: false,
@@ -251,30 +272,60 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
   }
 
   /// 抽出済みレシピのサムネイル画像を AI で生成する。
+  ///
+  /// 「サイト・動画の画像を参考にする」が有効な場合のみ参照画像を遅延取得・圧縮して添付する。
   Future<bool> generateThumbnail({required String customPrompt}) async {
     final candidate = state.candidate;
     if (candidate == null || candidate.isSaved || state.isBusy) {
       return false;
     }
 
-    final usageWarning = _checkMonthlyImageGenLimit();
+    final usageWarning = checkMonthlyImageGenLimit(ref);
     state = state.copyWith(
       candidate: candidate.copyWith(
         isGeneratingImage: true,
         imageError: null,
       ),
       errorMessage: null,
-      statusMessage: usageWarning,
+      warningMessage: usageWarning,
+      statusMessage: 'サムネイル画像を生成しています...',
     );
 
     try {
-      final refImage = state.referenceImage;
+      var refImage = state.referenceImage;
+      if (state.useSiteImageForThumbnail &&
+          refImage == null &&
+          state.previewImageUrl != null) {
+        final fetchedImage = await ref
+            .read(webRecipeFetcherProvider)
+            .fetchReferenceImage(state.previewImageUrl!);
+        if (!ref.mounted) {
+          return false;
+        }
+        if (fetchedImage != null) {
+          final compressedRef = await ref
+              .read(recipeImageCompressorProvider)
+              .compressForUpload(
+                bytes: fetchedImage.bytes,
+                mimeType: fetchedImage.mimeType,
+              );
+          if (!ref.mounted) {
+            return false;
+          }
+          refImage = RecipePhotoInput(
+            bytes: compressedRef.bytes,
+            mimeType: compressedRef.mimeType,
+            fileName: fetchedImage.fileName,
+          );
+          state = state.copyWith(referenceImage: refImage);
+        }
+      }
+
       final generated = await ref
           .read(recipeAiServiceProvider)
           .generateRecipeThumbnail(
             recipe: candidate.extracted.recipe,
-            referencePhotos:
-                state.useSiteImageForThumbnail && refImage != null
+            referencePhotos: state.useSiteImageForThumbnail && refImage != null
                 ? [refImage]
                 : const [],
             description: candidate.extracted.description,
@@ -282,21 +333,24 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
             style: state.selectedStyle,
             customPrompt: customPrompt,
           );
+      if (!ref.mounted) {
+        return false;
+      }
       final compressed = await ref
           .read(recipeImageCompressorProvider)
           .compressForUpload(
             bytes: generated.bytes,
             mimeType: generated.mimeType,
           );
+      if (!ref.mounted) {
+        return false;
+      }
       final storedThumbnail = GeneratedRecipeImage(
         bytes: compressed.bytes,
         mimeType: compressed.mimeType,
         prompt: generated.prompt,
       );
-      final uid = await resolveCurrentUid(ref);
-      if (uid != null) {
-        await ref.read(aiUsageTrackerProvider).recordImageGenUsage(uid);
-      }
+      await recordImageGenUsageBestEffort(ref);
       if (!ref.mounted) {
         return false;
       }
@@ -445,23 +499,5 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
         state = state.copyWith(isSaving: false, statusMessage: null);
       }
     }
-  }
-
-  String? _checkMonthlyExtractLimit() {
-    final usage = ref.read(currentAppUserProvider).value?.monthlyAiUsage;
-    if (usage != null &&
-        usage.extractCount >= AiConfig.monthlyExtractSoftLimit) {
-      return AiConfig.extractSoftLimitWarning;
-    }
-    return null;
-  }
-
-  String? _checkMonthlyImageGenLimit() {
-    final usage = ref.read(currentAppUserProvider).value?.monthlyAiUsage;
-    if (usage != null &&
-        usage.imageGenCount >= AiConfig.monthlyImageGenSoftLimit) {
-      return AiConfig.imageGenSoftLimitWarning;
-    }
-    return null;
   }
 }

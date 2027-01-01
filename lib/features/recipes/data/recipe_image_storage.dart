@@ -68,16 +68,26 @@ class FirebaseRecipeImageStorage implements RecipeImageStorage {
       throw const RecipeFailure('対応していない画像形式です。');
     }
 
+    // 自己申告 MIME だけでなくマジックバイトで実体形式を検証する
+    final detectedInputMime = detectImageMimeTypeFromBytes(bytes);
+    if (detectedInputMime == null) {
+      throw const RecipeFailure('対応していない画像形式です。');
+    }
+
     final compressed = await _compressor.compressForUpload(
       bytes: bytes,
-      mimeType: normalizedInputMime,
+      mimeType: detectedInputMime,
     );
 
     if (compressed.bytes.length >= AiConfig.maxUploadImageBytes) {
       throw const RecipeFailure('画像サイズが大きすぎます（5MB未満にしてください）。');
     }
 
-    final safeMime = normalizeImageMimeType(compressed.mimeType) ?? 'image/jpeg';
+    final detectedOutputMime = detectImageMimeTypeFromBytes(compressed.bytes);
+    if (detectedOutputMime == null) {
+      throw const RecipeFailure('対応していない画像形式です。');
+    }
+    final safeMime = detectedOutputMime;
     final extension = extensionForImageMimeType(safeMime);
     final timestamp = _nowMillis();
     final storagePath = 'users/$uid/recipes/${recipeId}_$timestamp.$extension';

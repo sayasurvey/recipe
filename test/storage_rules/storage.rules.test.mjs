@@ -86,4 +86,31 @@ test('画像以外の contentType・SVG および 5MB 以上のファイルは�
       { contentType: 'image/jpeg' },
     ),
   );
+  await assertSucceeds(
+    uploadBytes(
+      ref(storage, 'users/alice/recipes/ok.png'),
+      new Uint8Array([1, 2, 3]),
+      { contentType: 'image/png' },
+    ),
+  );
+  await assertSucceeds(
+    uploadBytes(
+      ref(storage, 'users/alice/recipes/ok.webp'),
+      new Uint8Array([1, 2, 3]),
+      { contentType: 'image/webp' },
+    ),
+  );
+});
+
+test('users/{uid}/ 以外のパスへのアクセスは拒否される', async () => {
+  const storage = testEnv.authenticatedContext('alice').storage();
+  const rootRef = ref(storage, 'recipes/r1.jpg');
+  const otherPrefixRef = ref(storage, 'public/r1.jpg');
+
+  await assertFails(
+    uploadBytes(rootRef, new Uint8Array([1, 2, 3]), { contentType: 'image/jpeg' }),
+  );
+  await assertFails(
+    uploadBytes(otherPrefixRef, new Uint8Array([1, 2, 3]), { contentType: 'image/jpeg' }),
+  );
 });

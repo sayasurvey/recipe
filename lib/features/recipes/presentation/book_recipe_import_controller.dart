@@ -5,6 +5,7 @@ import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 
 /// 抽出済みレシピ1件分のプレビュー状態。
@@ -60,12 +61,14 @@ class BookImportSaveResult {
   const BookImportSaveResult({
     required this.createdIds,
     required this.imageUploadFailedCount,
-    this.hadError = false,
+    this.errorMessage,
   });
 
   final List<String> createdIds;
   final int imageUploadFailedCount;
-  final bool hadError;
+  final String? errorMessage;
+
+  bool get hadError => errorMessage != null;
 }
 
 /// レシピ本取り込み画面の状態。
@@ -264,6 +267,39 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     state = state.copyWith(candidates: next);
   }
 
+  /// 「フォームで編集」から戻った際、生成済みサムネイルがあれば対象レシピへ保存する。
+  ///
+  /// 失敗した場合はユーザー向けエラーメッセージを返す（成功またはサムネなしは `null`）。
+  Future<String?> attachThumbnailToSavedRecipe(
+    int index,
+    String recipeId,
+  ) async {
+    if (index < 0 || index >= state.candidates.length) {
+      return null;
+    }
+    final candidate = state.candidates[index];
+    final thumbnail = candidate.thumbnail;
+    if (thumbnail == null) {
+      return null;
+    }
+    try {
+      await ref.read(recipeImageUpdaterProvider).saveGeneratedThumbnail(
+        recipe: candidate.extracted.recipe.copyWith(id: recipeId),
+        bytes: thumbnail.bytes,
+        mimeType: thumbnail.mimeType,
+        prompt: thumbnail.prompt,
+      );
+      return null;
+    } on RecipeFailure catch (e) {
+      return e.message;
+    } catch (e, st) {
+      if (kDebugMode) {
+        debugPrint('attachThumbnailToSavedRecipe error: $e\n$st');
+      }
+      return 'サムネイル画像の保存に失敗しました。';
+    }
+  }
+
   /// 添付写真からレシピを AI 抽出する。
   ///
   /// 課金対象の画像生成は仕様書 6.2「明示的ユーザー操作のみ実行」に従い、ここでは自動実行しない。
@@ -451,35 +487,41 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     );
 
     try {
-      for (
-        var start = 0;
-        start < targetIndices.length;
-        start += AiConfig.maxParallelImageGen
-      ) {
-        if (!ref.mounted) {
-          return;
-        }
-        final batch = targetIndices
-            .skip(start)
-            .take(AiConfig.maxParallelImageGen);
-        final results = await Future.wait([
-          for (final index in batch)
-            generateThumbnailForCandidate(
-              index,
-              customPrompt: customPrompt,
-              recordUsage: false,
-            ),
-        ]);
-        successCount += results.where((ok) => ok).length;
-        completed += batch.length;
-        if (ref.mounted) {
-          state = state.copyWith(
-            statusMessage: usageWarning != null
-                ? 'サムネイル画像を生成中... ($completed / $total)（$usageWarning）'
-                : 'サムネイル画像を生成中... ($completed / $total)',
+      // ワーカープール方式で常時最大 maxParallelImageGen 並列を維持し、
+      // 遅いリクエストが他候補の開始をブロックしないようにする。
+      var nextCursor = 0;
+      final workerCount = total < AiConfig.maxParallelImageGen
+          ? total
+          : AiConfig.maxParallelImageGen;
+
+      Future<void> runWorker() async {
+        while (ref.mounted) {
+          if (nextCursor >= total) {
+            return;
+          }
+          final index = targetIndices[nextCursor++];
+          final ok = await generateThumbnailForCandidate(
+            index,
+            customPrompt: customPrompt,
+            recordUsage: false,
           );
+          if (ok) {
+            successCount++;
+          }
+          completed++;
+          if (ref.mounted) {
+            state = state.copyWith(
+              statusMessage: usageWarning != null
+                  ? 'サムネイル画像を生成中... ($completed / $total)（$usageWarning）'
+                  : 'サムネイル画像を生成中... ($completed / $total)',
+            );
+          }
         }
       }
+
+      await Future.wait([
+        for (var i = 0; i < workerCount; i++) runWorker(),
+      ]);
     } finally {
       if (uid != null && successCount > 0) {
         await ref
@@ -492,7 +534,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     }
   }
 
-  /// 選択中かつ未保存のレシピを保存する。
+  /// 選択中かつ未保存のレシピを制限付き並列で保存する。
   ///
   /// 途中で失敗しても保存済み候補は [ExtractedCandidateState.savedRecipeId] が記録されるため、
   /// 再試行時に重複登録が発生しない。
@@ -505,64 +547,79 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       return null;
     }
 
+    final total = targetIndices.length;
     state = state.copyWith(
       isSaving: true,
       errorMessage: null,
-      statusMessage: 'レシピを保存しています... (0 / ${targetIndices.length})',
+      statusMessage: 'レシピを保存しています... (0 / $total)',
     );
 
     final updater = ref.read(recipeImageUpdaterProvider);
     final createdIds = <String>[];
     var imageUploadFailedCount = 0;
+    var completed = 0;
+    var nextCursor = 0;
+    String? firstErrorMessage;
 
-    try {
-      for (var step = 0; step < targetIndices.length; step++) {
-        final index = targetIndices[step];
+    final workerCount = total < AiConfig.maxParallelRecipeSave
+        ? total
+        : AiConfig.maxParallelRecipeSave;
+
+    Future<void> runWorker() async {
+      while (ref.mounted) {
+        if (nextCursor >= total || firstErrorMessage != null) {
+          return;
+        }
+        final index = targetIndices[nextCursor++];
         final candidate = state.candidates[index];
-        final result = await updater.createRecipeWithOptionalThumbnail(
-          recipe: candidate.extracted.recipe,
-          thumbnail: candidate.thumbnail,
-        );
-        createdIds.add(result.recipeId);
-        if (result.thumbnailUploadFailed) {
-          imageUploadFailedCount++;
-        }
-        if (ref.mounted) {
-          markCandidateSaved(index, result.recipeId);
-          state = state.copyWith(
-            statusMessage:
-                'レシピを保存しています... (${step + 1} / ${targetIndices.length})',
+        try {
+          final result = await updater.createRecipeWithOptionalThumbnail(
+            recipe: candidate.extracted.recipe,
+            thumbnail: candidate.thumbnail,
           );
+          createdIds.add(result.recipeId);
+          if (result.thumbnailUploadFailed) {
+            imageUploadFailedCount++;
+          }
+          if (ref.mounted) {
+            markCandidateSaved(index, result.recipeId);
+          }
+        } on RecipeFailure catch (e) {
+          firstErrorMessage ??= e.message;
+        } catch (e, st) {
+          if (kDebugMode) {
+            debugPrint('saveSelectedRecipes error: $e\n$st');
+          }
+          firstErrorMessage ??= 'レシピの保存に失敗しました。通信環境を確認して再試行してください。';
+        } finally {
+          completed++;
+          if (ref.mounted) {
+            state = state.copyWith(
+              statusMessage: 'レシピを保存しています... ($completed / $total)',
+            );
+          }
         }
       }
-
-      if (!ref.mounted) {
-        return null;
-      }
-
-      state = state.copyWith(isSaving: false, statusMessage: null);
-      return BookImportSaveResult(
-        createdIds: createdIds,
-        imageUploadFailedCount: imageUploadFailedCount,
-      );
-    } catch (e, st) {
-      if (kDebugMode) {
-        debugPrint('saveSelectedRecipes error: $e\n$st');
-      }
-      if (!ref.mounted) {
-        return null;
-      }
-      state = state.copyWith(
-        isSaving: false,
-        statusMessage: null,
-        errorMessage: e.toString(),
-      );
-      return BookImportSaveResult(
-        createdIds: createdIds,
-        imageUploadFailedCount: imageUploadFailedCount,
-        hadError: true,
-      );
     }
+
+    await Future.wait([
+      for (var i = 0; i < workerCount; i++) runWorker(),
+    ]);
+
+    if (!ref.mounted) {
+      return null;
+    }
+
+    state = state.copyWith(
+      isSaving: false,
+      statusMessage: null,
+      errorMessage: firstErrorMessage,
+    );
+    return BookImportSaveResult(
+      createdIds: createdIds,
+      imageUploadFailedCount: imageUploadFailedCount,
+      errorMessage: firstErrorMessage,
+    );
   }
 
   void _updateCandidate(

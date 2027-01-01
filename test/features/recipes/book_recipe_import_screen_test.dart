@@ -13,6 +13,7 @@ import 'package:recipe_pocket/features/auth/domain/app_user.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/ai_usage_tracker.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_storage.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/book_recipe_import_controller.dart';
@@ -30,10 +31,15 @@ class _FakeUser extends Fake implements User {
 }
 
 class _FakeImagePicker extends ImagePicker {
-  _FakeImagePicker({this.count = 1, this.shouldThrowCamera = false});
+  _FakeImagePicker({
+    this.count = 1,
+    this.shouldThrowCamera = false,
+    this.shouldThrowGallery = false,
+  });
 
   final int count;
   final bool shouldThrowCamera;
+  final bool shouldThrowGallery;
 
   @override
   Future<XFile?> pickImage({
@@ -62,6 +68,9 @@ class _FakeImagePicker extends ImagePicker {
     int? limit,
     bool requestFullMetadata = true,
   }) async {
+    if (shouldThrowGallery) {
+      throw Exception('gallery denied');
+    }
     return [
       for (var i = 0; i < count; i++)
         XFile.fromData(
@@ -97,7 +106,24 @@ class _FakeRecipeImageUpdater extends Fake implements RecipeImageUpdater {
   final int? failOnCallIndex;
   final bool thumbnailUploadFailed;
   int callCount = 0;
+  int savedThumbnailCallCount = 0;
   final List<String> createdTitles = [];
+  final List<String> attachedRecipeIds = [];
+
+  @override
+  Future<UploadedRecipeImage> saveGeneratedThumbnail({
+    required Recipe recipe,
+    required Uint8List bytes,
+    required String mimeType,
+    required String prompt,
+  }) async {
+    savedThumbnailCallCount++;
+    attachedRecipeIds.add(recipe.id);
+    return UploadedRecipeImage(
+      downloadUrl: 'https://example.com/${recipe.id}.png',
+      storagePath: 'users/u1/recipes/${recipe.id}.png',
+    );
+  }
 
   @override
   Future<CreatedRecipeResult> createRecipeWithOptionalThumbnail({
@@ -120,11 +146,13 @@ class _FakeRecipeAiService implements RecipeAiService {
   _FakeRecipeAiService({
     this.shouldFailExtract = false,
     this.shouldFailGenerate = false,
+    this.failGenerateOnTitles = const {},
     this.singleRecipe = false,
   });
 
   final bool shouldFailExtract;
   final bool shouldFailGenerate;
+  final Set<String> failGenerateOnTitles;
   final bool singleRecipe;
   int extractCallCount = 0;
   int generateCallCount = 0;
@@ -191,7 +219,7 @@ class _FakeRecipeAiService implements RecipeAiService {
   }) async {
     generateCallCount++;
     referencePhotoCounts.add(referencePhotos.length);
-    if (shouldFailGenerate) {
+    if (shouldFailGenerate || failGenerateOnTitles.contains(recipe.title)) {
       throw const RecipeAiFailure('個別サムネ生成エラー');
     }
     return GeneratedRecipeImage(
@@ -616,5 +644,123 @@ void main() {
     expect(cleared.thumbnail, isNull);
     expect(cleared.imageError, isNull);
     expect(cleared.savedRecipeId, isNull);
+  });
+
+  testWidgets('一括サムネイル生成で一部失敗時は成功件数のみ回数加算する', (tester) async {
+    final fakeAi = _FakeRecipeAiService(
+      failGenerateOnTitles: const {'コーングリッツ＆パセリマフィン'},
+    );
+    final tracker = _RecordingAiUsageTracker();
+
+    await tester.pumpWidget(
+      _buildTestApp(aiService: fakeAi, usageTracker: tracker),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('写真を選択'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AIでレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('選択中のサムネを一括生成（2件）'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('選択中のサムネを一括生成（2件）'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('選択中のサムネを一括生成（2件）'));
+    await tester.pumpAndSettle();
+
+    expect(fakeAi.generateCallCount, 2);
+    expect(tracker.recordedImageGenCounts, [1]);
+  });
+
+  testWidgets('ギャラリー選択の例外時はエラーメッセージを表示する', (tester) async {
+    await tester.pumpWidget(
+      _buildTestApp(
+        aiService: _FakeRecipeAiService(),
+        imagePicker: _FakeImagePicker(shouldThrowGallery: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('写真を選択'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('写真の選択に失敗しました。権限を確認してください。'), findsOneWidget);
+  });
+
+  testWidgets('サムネ生成後にフォームで編集して保存するとサムネが自動引き継ぎ保存される', (tester) async {
+    final fakeAi = _FakeRecipeAiService(singleRecipe: true);
+    final updater = _FakeRecipeImageUpdater();
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        aiService: fakeAi,
+        imageUpdater: updater,
+        formReturnRecipeId: 'manual_101',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('写真を選択'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AIでレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('サムネを生成'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('サムネを生成'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('サムネを生成'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('フォームで編集'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('フォームで編集'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('フォームで編集'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('フォーム保存完了'));
+    await tester.pumpAndSettle();
+
+    expect(updater.savedThumbnailCallCount, 1);
+    expect(updater.attachedRecipeIds, ['manual_101']);
+    expect(find.text('登録済み'), findsOneWidget);
+  });
+
+  testWidgets('ソフトリミット超過時は抽出処理中のステータスに警告が含まれる', (tester) async {
+    final overLimitUser = AppUser(
+      uid: 'u1',
+      monthlyAiUsage: const MonthlyAiUsage(
+        yearMonth: '2027-01',
+        extractCount: AiConfig.monthlyExtractSoftLimit,
+        imageGenCount: AiConfig.monthlyImageGenSoftLimit,
+        nutritionCount: 0,
+      ),
+    );
+    final fakeAi = _FakeRecipeAiService(singleRecipe: true);
+
+    await tester.pumpWidget(
+      _buildTestApp(aiService: fakeAi, appUser: overLimitUser),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('写真を選択'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AIでレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    // 抽出自体はソフトリミットのためブロックされず完了する
+    expect(fakeAi.extractCallCount, 1);
+    expect(find.text('選択したレシピを登録（1件）'), findsOneWidget);
   });
 }

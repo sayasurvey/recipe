@@ -5,6 +5,7 @@ import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/widgets/recipe_image_style_selector.dart';
@@ -144,11 +145,16 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
         return;
       }
       Navigator.of(context).pop(true);
-    } catch (e) {
+    } on RecipeFailure catch (e) {
       if (!mounted) {
         return;
       }
-      setState(() => _errorMessage = e.toString());
+      setState(() => _errorMessage = e.message);
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _errorMessage = '画像の保存に失敗しました。時間をおいて再試行してください。');
     } finally {
       if (mounted) {
         setState(() => _isSaving = false);

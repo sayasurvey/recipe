@@ -8,8 +8,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_image_storage.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_detail_screen.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
 
@@ -33,24 +35,37 @@ class _FakeRecipeRepository extends Fake implements RecipeRepository {
   }
 }
 
-Recipe _sampleRecipe() {
-  return const Recipe(
+class _FakeImageStorage extends Fake implements RecipeImageStorage {
+  final List<String> deletedPaths = [];
+
+  @override
+  Future<void> deleteByPath(
+    String storagePath, {
+    required String ownerUid,
+  }) async {
+    deletedPaths.add('$ownerUid:$storagePath');
+  }
+}
+
+Recipe _sampleRecipe({String? imageStoragePath}) {
+  return Recipe(
     id: 'r1',
     title: '鶏むね肉のネギ塩だれ',
+    imageStoragePath: imageStoragePath,
     sourceType: RecipeSourceType.web,
     sourceUrl: 'https://example.com/recipe/1',
     servings: 2,
     cookingTimeMinutes: 15,
     rating: 4.5,
     isFavorite: true,
-    ingredients: [
+    ingredients: const [
       Ingredient(
         id: 'ing_1',
         name: '鶏むね肉',
         amount: '300g',
       ),
     ],
-    steps: [
+    steps: const [
       RecipeStep(order: 1, instruction: '鶏むね肉を切る', note: '繊維を断つ'),
     ],
     tasteMemo: 'さっぱりして美味しい',
@@ -61,8 +76,10 @@ Recipe _sampleRecipe() {
 Widget _buildDetailTestApp({
   required AsyncValue<Recipe?> recipeState,
   _FakeRecipeRepository? repository,
+  _FakeImageStorage? imageStorage,
 }) {
   final fakeRepo = repository ?? _FakeRecipeRepository();
+  final fakeStorage = imageStorage ?? _FakeImageStorage();
   final router = GoRouter(
     initialLocation: '/recipes/r1',
     routes: [
@@ -97,6 +114,7 @@ Widget _buildDetailTestApp({
     overrides: [
       authStateChangesProvider.overrideWith((ref) => Stream.value(_FakeUser())),
       recipeRepositoryProvider.overrideWithValue(fakeRepo),
+      recipeImageStorageProvider.overrideWithValue(fakeStorage),
       recipeByIdProvider('r1').overrideWith(
         (ref) => recipeState.when(
           loading: () => const Stream<Recipe?>.empty(),
@@ -242,5 +260,28 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('レシピの読み込みに失敗しました。'), findsOneWidget);
+  });
+
+  testWidgets('画像付きレシピ削除時に Storage の deleteByPath も呼ばれる', (tester) async {
+    final fakeRepo = _FakeRecipeRepository();
+    final fakeStorage = _FakeImageStorage();
+    await tester.pumpWidget(
+      _buildDetailTestApp(
+        recipeState: AsyncData(
+          _sampleRecipe(imageStoragePath: 'users/test_uid/recipes/r1.jpg'),
+        ),
+        repository: fakeRepo,
+        imageStorage: fakeStorage,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('削除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '削除'));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepo.deletedIds, ['r1']);
+    expect(fakeStorage.deletedPaths, ['test_uid:users/test_uid/recipes/r1.jpg']);
   });
 }

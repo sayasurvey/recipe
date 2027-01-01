@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
 import 'package:recipe_pocket/features/recipes/presentation/book_recipe_import_controller.dart';
 import 'package:recipe_pocket/features/recipes/presentation/widgets/book_recipe_import_widgets.dart';
@@ -117,9 +118,15 @@ class _BookRecipeImportScreenState
       return;
     }
     if (savedId is String && savedId.isNotEmpty) {
-      ref
-          .read(bookRecipeImportControllerProvider.notifier)
-          .markCandidateSaved(index, savedId);
+      final controller = ref.read(bookRecipeImportControllerProvider.notifier);
+      controller.markCandidateSaved(index, savedId);
+      final thumbError = await controller.attachThumbnailToSavedRecipe(
+        index,
+        savedId,
+      );
+      if (thumbError != null && mounted) {
+        _showSnackBar('レシピを登録しましたが、$thumbError');
+      }
     }
   }
 
@@ -203,168 +210,192 @@ class _BookRecipeImportScreenState
                 ),
               ),
             ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-        children: [
-          BookPhotoSelectionSection(
-            photos: photos,
-            isBusy: isBusy,
-            onCapture: controller.capturePhoto,
-            onPickGallery: controller.pickGalleryPhotos,
-            onRemovePhoto: controller.removePhoto,
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: TextField(
-                  controller: _bookTitleController,
-                  enabled: !isBusy,
-                  decoration: const InputDecoration(
-                    labelText: '書籍名（任意）',
-                    hintText: '例: 毎日のマフィン',
-                    border: OutlineInputBorder(),
+      body: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  BookPhotoSelectionSection(
+                    photos: photos,
+                    isBusy: isBusy,
+                    onCapture: controller.capturePhoto,
+                    onPickGallery: controller.pickGalleryPhotos,
+                    onRemovePhoto: controller.removePhoto,
                   ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: TextField(
-                  controller: _bookPageController,
-                  enabled: !isBusy,
-                  decoration: const InputDecoration(
-                    labelText: 'ページ（任意）',
-                    hintText: '例: 44',
-                    border: OutlineInputBorder(),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: TextField(
+                          controller: _bookTitleController,
+                          enabled: !isBusy,
+                          decoration: const InputDecoration(
+                            labelText: '書籍名（任意）',
+                            hintText: '例: 毎日のマフィン',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: _bookPageController,
+                          enabled: !isBusy,
+                          decoration: const InputDecoration(
+                            labelText: 'ページ（任意）',
+                            hintText: '例: 44',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          FilledButton.icon(
-            onPressed: photos.isEmpty || isBusy ? null : _extractRecipes,
-            icon: isExtracting
-                ? SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: colorScheme.onPrimary,
-                    ),
-                  )
-                : const Icon(Icons.auto_awesome_rounded),
-            label: Text(
-              candidateCount == 0 ? 'AIでレシピを読み取る' : 'もう一度レシピを読み取る',
-            ),
-          ),
-          if (statusMessage != null) ...[
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    statusMessage,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.primary,
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: photos.isEmpty || isBusy
+                        ? null
+                        : _extractRecipes,
+                    icon: isExtracting
+                        ? SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colorScheme.onPrimary,
+                            ),
+                          )
+                        : const Icon(Icons.auto_awesome_rounded),
+                    label: Text(
+                      candidateCount == 0 ? 'AIでレシピを読み取る' : 'もう一度レシピを読み取る',
                     ),
                   ),
-                ),
-              ],
-            ),
-          ],
-          if (errorMessage != null) ...[
-            const SizedBox(height: 12),
-            Card(
-              color: colorScheme.errorContainer,
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  errorMessage,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onErrorContainer,
-                  ),
-                ),
-              ),
-            ),
-          ],
-          if (candidateCount > 0) ...[
-            const SizedBox(height: 24),
-            Text(
-              '抽出結果（$candidateCount件）',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+                  if (statusMessage != null) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            statusMessage,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (errorMessage != null) ...[
+                    const SizedBox(height: 12),
+                    Card(
+                      color: colorScheme.errorContainer,
+                      margin: EdgeInsets.zero,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(
+                          errorMessage,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colorScheme.onErrorContainer,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (candidateCount > 0) ...[
+                    const SizedBox(height: 24),
                     Text(
-                      'サムネイル画像のAI生成設定',
-                      style: theme.textTheme.titleSmall?.copyWith(
+                      '抽出結果（$candidateCount件）',
+                      style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                     const SizedBox(height: 8),
-                    RecipeImageStyleSelector(
-                      selectedStyle: selectedStyle,
-                      onStyleChanged: controller.setSelectedStyle,
-                      customPromptController: _customPromptController,
-                      enabled: !isBusy,
-                      customPromptLabel: '画像生成への追加指示（任意）',
-                      customPromptHint: '例: 木のプレートにのせて自然光で撮影',
+                    Card(
+                      margin: EdgeInsets.zero,
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              'サムネイル画像のAI生成設定',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            RecipeImageStyleSelector(
+                              selectedStyle: selectedStyle,
+                              onStyleChanged: controller.setSelectedStyle,
+                              customPromptController: _customPromptController,
+                              enabled: !isBusy,
+                              customPromptLabel: '画像生成への追加指示（任意）',
+                              customPromptHint: '例: 木のプレートにのせて自然光で撮影',
+                            ),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('本の料理画像を参考にする'),
+                              subtitle: Text(
+                                '料理名に加えて、添付写真の先頭${AiConfig.maxReferencePhotosForImageGen}枚を参考に生成します',
+                              ),
+                              value: useBookPhotoForThumbnail,
+                              onChanged: isBusy
+                                  ? null
+                                  : controller.setUseBookPhotoForThumbnail,
+                            ),
+                            const SizedBox(height: 6),
+                            FilledButton.tonalIcon(
+                              onPressed: isBusy || selectedCount == 0
+                                  ? null
+                                  : _generateSelectedThumbnails,
+                              icon: isGeneratingAll
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.image_outlined),
+                              label: Text('選択中のサムネを一括生成（$selectedCount件）'),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('本の料理画像を参考にする'),
-                      subtitle: const Text('料理名に加えて、添付写真の見た目を反映して生成します'),
-                      value: useBookPhotoForThumbnail,
-                      onChanged: isBusy
-                          ? null
-                          : controller.setUseBookPhotoForThumbnail,
-                    ),
-                    const SizedBox(height: 6),
-                    FilledButton.tonalIcon(
-                      onPressed: isBusy || selectedCount == 0
-                          ? null
-                          : _generateSelectedThumbnails,
-                      icon: isGeneratingAll
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.image_outlined),
-                      label: Text('選択中のサムネを一括生成（$selectedCount件）'),
-                    ),
+                    const SizedBox(height: 14),
                   ],
-                ),
+                ],
               ),
             ),
-            const SizedBox(height: 14),
-            for (var i = 0; i < candidateCount; i++) ...[
-              _CandidateCardContainer(
-                index: i,
-                customPromptController: _customPromptController,
-                onEditInForm: _openInForm,
+          ),
+          if (candidateCount > 0)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+              sliver: SliverList.builder(
+                itemCount: candidateCount,
+                itemBuilder: (context, index) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _CandidateCardContainer(
+                    index: index,
+                    customPromptController: _customPromptController,
+                    onEditInForm: _openInForm,
+                  ),
+                ),
               ),
-              const SizedBox(height: 12),
-            ],
-          ],
+            )
+          else
+            const SliverToBoxAdapter(child: SizedBox(height: 32)),
         ],
       ),
     );

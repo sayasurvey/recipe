@@ -1,6 +1,8 @@
 /// Firebase AI Logic（Vertex AI / Agent Platform）の設定定数。
 ///
 /// 仕様書 2.2 に準拠し、将来のモデル更新時に差し替えやすいよう定数を一元管理する。
+/// TODO(config): モデル廃止や切替をアプリ再リリースなしで行えるよう、
+/// 将来的に Firebase Remote Config での動的取得への移行を検討する。
 class AiConfig {
   AiConfig._();
 
@@ -36,6 +38,9 @@ class AiConfig {
 
   /// サムネイル一括生成時の同時並列数上限。
   static const int maxParallelImageGen = 2;
+
+  /// レシピ一括保存時の同時並列数上限。
+  static const int maxParallelRecipeSave = 2;
 
   /// ユーザー入力プロンプト（追加指示）の最大文字数。
   static const int maxCustomPromptLength = 300;

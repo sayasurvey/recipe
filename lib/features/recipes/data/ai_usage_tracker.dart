@@ -17,6 +17,9 @@ abstract interface class AiUsageTracker {
 /// Cloud Firestore トランザクションを用いて `monthlyAiUsage` を安全に加算する実装。
 ///
 /// 月替わり時はカウントを 0 にリセットしたうえで新月の回数を 1 として記録する。
+/// NOTE: クライアント側の端末時刻とソフトリミットに基づく MVP 実装であり、
+/// 課金上限を厳格に強制する場合は Cloud Functions 経由でのサーバー側カウント・
+/// クォータ制御および App Check Enforcement への移行を行うこと。
 class FirestoreAiUsageTracker implements AiUsageTracker {
   FirestoreAiUsageTracker({FirebaseFirestore? firestore})
     : _firestore = firestore ?? FirebaseFirestore.instance;

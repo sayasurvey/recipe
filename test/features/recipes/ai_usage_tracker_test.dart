@@ -26,8 +26,8 @@ class _FakeDocumentSnapshot extends Fake
   _FakeDocumentSnapshot({required this.exists, this.rawData});
 
   @override
-  final bool exists;
-  final Map<String, dynamic>? rawData;
+  bool exists;
+  Map<String, dynamic>? rawData;
 
   @override
   Map<String, dynamic>? data() => rawData;
@@ -38,13 +38,29 @@ class _FakeTransaction extends Fake implements Transaction {
 
   final _FakeDocumentSnapshot _snapshot;
   Map<String, dynamic>? updatedData;
+  Map<String, dynamic>? setData;
   int updateCallCount = 0;
+  int setCallCount = 0;
 
   @override
   Future<DocumentSnapshot<T>> get<T extends Object?>(
     DocumentReference<T> documentReference,
   ) async {
     return _snapshot as DocumentSnapshot<T>;
+  }
+
+  @override
+  Transaction set<T>(
+    DocumentReference<T> documentReference,
+    T data, [
+    SetOptions? options,
+  ]) {
+    setCallCount++;
+    setData = (data as Map).cast<String, dynamic>();
+    _snapshot
+      ..exists = true
+      ..rawData = setData;
+    return this;
   }
 
   @override
@@ -153,15 +169,41 @@ void main() {
     expect(map['nutritionCount'], 0);
   });
 
-  test('ドキュメント未存在時は update を呼ばない', () async {
+  test('ドキュメント未存在時は0初期化作成後に加算更新する', () async {
     final fakeDb = _FakeFirebaseFirestore(
       snapshot: _FakeDocumentSnapshot(exists: false),
     );
     final tracker = FirestoreAiUsageTracker(firestore: fakeDb);
 
     await tracker.recordExtractUsage('u1');
-    expect(fakeDb.runTransactionCount, 1);
-    expect(fakeDb.lastTransaction!.updateCallCount, 0);
+    expect(fakeDb.runTransactionCount, 2);
+    expect(fakeDb.lastTransaction!.updateCallCount, 1);
+    final extractMap =
+        fakeDb.lastTransaction!.updatedData!['monthlyAiUsage']
+            as Map<String, dynamic>;
+    expect(extractMap['yearMonth'], currentYearMonth);
+    expect(extractMap['extractCount'], 1);
+    expect(extractMap['imageGenCount'], 0);
+    expect(extractMap['nutritionCount'], 0);
+  });
+
+  test('monthlyAiUsage が不正な型でも安全に当月分として加算更新する', () async {
+    final fakeDb = _FakeFirebaseFirestore(
+      snapshot: _FakeDocumentSnapshot(
+        exists: true,
+        rawData: {'monthlyAiUsage': 'invalid'},
+      ),
+    );
+    final tracker = FirestoreAiUsageTracker(firestore: fakeDb);
+
+    await tracker.recordImageGenUsage('u1', count: 2);
+    final imageMap =
+        fakeDb.lastTransaction!.updatedData!['monthlyAiUsage']
+            as Map<String, dynamic>;
+    expect(imageMap['yearMonth'], currentYearMonth);
+    expect(imageMap['extractCount'], 0);
+    expect(imageMap['imageGenCount'], 2);
+    expect(imageMap['nutritionCount'], 0);
   });
 
   test('不正な uid や count <= 0 ではトランザクションを開始しない', () async {

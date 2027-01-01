@@ -179,7 +179,11 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final usage = ref.watch(currentAppUserProvider).value?.monthlyAiUsage;
+    final usage = ref
+        .watch(currentAppUserProvider)
+        .value
+        ?.monthlyAiUsage
+        .forCurrentMonth();
     final isOverSoftLimit =
         usage != null &&
         usage.imageGenCount >= AiConfig.monthlyImageGenSoftLimit;

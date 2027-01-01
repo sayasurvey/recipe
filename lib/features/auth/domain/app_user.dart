@@ -1,8 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 /// 月次の AI 利用回数サマリー（仕様書 users/{uid}.monthlyAiUsage）。
-///
-/// NOTE: 月替わりのリセット処理は Phase 3 の AI 利用カウンター更新時に行う予定。
 class MonthlyAiUsage {
   const MonthlyAiUsage({
     required this.yearMonth,
@@ -21,6 +19,12 @@ class MonthlyAiUsage {
     final target = now ?? DateTime.now();
     final month = target.month.toString().padLeft(2, '0');
     return MonthlyAiUsage(yearMonth: '${target.year}-$month');
+  }
+
+  /// 保存された年月が現在月と一致する場合は自身を返し、前月以前なら当月の 0 回として返す。
+  MonthlyAiUsage forCurrentMonth([DateTime? now]) {
+    final empty = MonthlyAiUsage.currentEmpty(now);
+    return yearMonth == empty.yearMonth ? this : empty;
   }
 
   factory MonthlyAiUsage.fromMap(Map<String, dynamic>? map) {

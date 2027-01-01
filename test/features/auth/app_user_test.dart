@@ -76,6 +76,24 @@ void main() {
       expect(updated.imageGenCount, 2);
       expect(updated, isNot(equals(base)));
     });
+
+    test('forCurrentMonth は当月ならそのまま返し、別月なら当月の0回を返す', () {
+      const prev = MonthlyAiUsage(
+        yearMonth: '2026-12',
+        extractCount: 5,
+        imageGenCount: 3,
+        nutritionCount: 1,
+      );
+
+      final sameMonth = prev.forCurrentMonth(DateTime(2026, 12, 31));
+      expect(sameMonth, equals(prev));
+
+      final nextMonth = prev.forCurrentMonth(DateTime(2027, 1, 1));
+      expect(nextMonth.yearMonth, '2027-01');
+      expect(nextMonth.extractCount, 0);
+      expect(nextMonth.imageGenCount, 0);
+      expect(nextMonth.nutritionCount, 0);
+    });
   });
 
   group('AppUser', () {

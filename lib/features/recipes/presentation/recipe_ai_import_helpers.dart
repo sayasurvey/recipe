@@ -55,7 +55,11 @@ class ExtractedCandidateState {
 
 /// 月次レシピ抽出回数がソフトリミットを超えている場合の警告メッセージを返す。
 String? checkMonthlyExtractLimit(Ref ref) {
-  final usage = ref.read(currentAppUserProvider).value?.monthlyAiUsage;
+  final usage = ref
+      .read(currentAppUserProvider)
+      .value
+      ?.monthlyAiUsage
+      .forCurrentMonth();
   if (usage != null &&
       usage.extractCount >= AiConfig.monthlyExtractSoftLimit) {
     return AiConfig.extractSoftLimitWarning;
@@ -65,7 +69,11 @@ String? checkMonthlyExtractLimit(Ref ref) {
 
 /// 月次画像生成回数がソフトリミットを超えている場合の警告メッセージを返す。
 String? checkMonthlyImageGenLimit(Ref ref) {
-  final usage = ref.read(currentAppUserProvider).value?.monthlyAiUsage;
+  final usage = ref
+      .read(currentAppUserProvider)
+      .value
+      ?.monthlyAiUsage
+      .forCurrentMonth();
   if (usage != null &&
       usage.imageGenCount >= AiConfig.monthlyImageGenSoftLimit) {
     return AiConfig.imageGenSoftLimitWarning;

@@ -53,18 +53,20 @@ void main() {
     fakeAuthService = _FakeSettingsAuthService();
   });
 
-  Widget buildSubject() {
+  Widget buildSubject({MonthlyAiUsage? monthlyAiUsage}) {
     final user = _FakeSettingsUser();
-    const appUser = AppUser(
+    final appUser = AppUser(
       uid: 'settings-uid',
       displayName: 'テスト太郎',
       email: 'taro@example.com',
-      monthlyAiUsage: MonthlyAiUsage(
-        yearMonth: '2026-12',
-        extractCount: 3,
-        imageGenCount: 2,
-        nutritionCount: 1,
-      ),
+      monthlyAiUsage:
+          monthlyAiUsage ??
+          MonthlyAiUsage(
+            yearMonth: MonthlyAiUsage.currentEmpty().yearMonth,
+            extractCount: 3,
+            imageGenCount: 2,
+            nutritionCount: 1,
+          ),
     );
 
     return ProviderScope(
@@ -78,15 +80,34 @@ void main() {
   }
 
   testWidgets('アカウント情報とAI利用回数サマリーが表示される', (WidgetTester tester) async {
+    final currentYearMonth = MonthlyAiUsage.currentEmpty().yearMonth;
     await tester.pumpWidget(buildSubject());
     await tester.pumpAndSettle();
 
     expect(find.text('テスト太郎'), findsOneWidget);
     expect(find.text('taro@example.com'), findsOneWidget);
-    expect(find.text('今月の AI 利用回数（2026-12）'), findsOneWidget);
+    expect(find.text('今月の AI 利用回数（$currentYearMonth）'), findsOneWidget);
     expect(find.text('3'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
     expect(find.text('1'), findsOneWidget);
+  });
+
+  testWidgets('前月のAI利用回数データが保存されている場合は当月0回として表示される', (WidgetTester tester) async {
+    final currentYearMonth = MonthlyAiUsage.currentEmpty().yearMonth;
+    await tester.pumpWidget(
+      buildSubject(
+        monthlyAiUsage: const MonthlyAiUsage(
+          yearMonth: '2020-01',
+          extractCount: 10,
+          imageGenCount: 8,
+          nutritionCount: 5,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('今月の AI 利用回数（$currentYearMonth）'), findsOneWidget);
+    expect(find.text('0'), findsNWidgets(3));
   });
 
   testWidgets('ログアウト確定で AuthService.signOut が呼ばれる', (WidgetTester tester) async {

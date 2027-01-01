@@ -393,4 +393,95 @@ describe('Firestore Security Rules', () => {
       );
     });
   });
+
+  describe('users / monthlyAiUsage', () => {
+    it('初回作成は全カウント0で許可され、非0開始は拒否される', async () => {
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const userRef = doc(db, 'users/alice');
+
+      await assertFails(
+        setDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: '2027-01',
+            extractCount: 1,
+            imageGenCount: 0,
+            nutritionCount: 0,
+          },
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      await assertSucceeds(
+        setDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: '2027-01',
+            extractCount: 0,
+            imageGenCount: 0,
+            nutritionCount: 0,
+          },
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      );
+    });
+
+    it('同月の加算更新と月替わりリセット更新を許可し、同月の減少は拒否する', async () => {
+      const initialTime = Timestamp.fromDate(new Date('2026-12-01T00:00:00Z'));
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'users/alice'), {
+          monthlyAiUsage: {
+            yearMonth: '2026-12',
+            extractCount: 2,
+            imageGenCount: 3,
+            nutritionCount: 1,
+          },
+          createdAt: initialTime,
+          updatedAt: initialTime,
+        });
+      });
+
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const userRef = doc(db, 'users/alice');
+
+      // 同月の減少は拒否
+      await assertFails(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: '2026-12',
+            extractCount: 1,
+            imageGenCount: 3,
+            nutritionCount: 1,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // 同月の増加は許可
+      await assertSucceeds(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: '2026-12',
+            extractCount: 3,
+            imageGenCount: 3,
+            nutritionCount: 1,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // 月替わりリセット＋加算は許可
+      await assertSucceeds(
+        updateDoc(userRef, {
+          monthlyAiUsage: {
+            yearMonth: '2027-01',
+            extractCount: 0,
+            imageGenCount: 1,
+            nutritionCount: 0,
+          },
+          updatedAt: serverTimestamp(),
+        }),
+      );
+    });
+  });
 });

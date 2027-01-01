@@ -495,6 +495,56 @@ void main() {
       );
       expect(fakeFirestore.batchCommitCount, 0);
     });
+
+    test('FirebaseException および予期しない例外を RecipeFailure に変換する', () async {
+      final permissionRepo = RecipeRepository(
+        firestore: _FakeFirestore(
+          errorToThrow: FirebaseException(
+            plugin: 'cloud_firestore',
+            code: 'permission-denied',
+          ),
+        ),
+      );
+      await expectLater(
+        permissionRepo.deleteRecipes('user_1', ['r1']),
+        throwsA(
+          isA<RecipeFailure>().having(
+            (e) => e.code,
+            'code',
+            'permission-denied',
+          ),
+        ),
+      );
+
+      final unavailableRepo = RecipeRepository(
+        firestore: _FakeFirestore(
+          errorToThrow: FirebaseException(
+            plugin: 'cloud_firestore',
+            code: 'unavailable',
+          ),
+        ),
+      );
+      await expectLater(
+        unavailableRepo.deleteRecipes('user_1', ['r1']),
+        throwsA(
+          isA<RecipeFailure>().having((e) => e.code, 'code', 'unavailable'),
+        ),
+      );
+
+      final unexpectedRepo = RecipeRepository(
+        firestore: _FakeFirestore(errorToThrow: StateError('boom')),
+      );
+      await expectLater(
+        unexpectedRepo.deleteRecipes('user_1', ['r1']),
+        throwsA(
+          isA<RecipeFailure>().having(
+            (e) => e.message,
+            'message',
+            'レシピの削除に失敗しました。時間をおいて再試行してください。',
+          ),
+        ),
+      );
+    });
   });
 
   group('updateRecipeImage', () {

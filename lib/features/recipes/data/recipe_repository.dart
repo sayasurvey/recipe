@@ -190,7 +190,9 @@ class RecipeRepository {
 
   /// 複数のレシピを WriteBatch で一括削除する。
   ///
-  /// Firestore の 1 バッチ上限（[maxBatchDeleteSize] 件）を超える場合は分割して実行する。
+  /// Firestore の 1 バッチ上限（[maxBatchDeleteSize] 件）を超える場合は複数バッチに分割してコミットする。
+  /// 分割コミットはアトミックではないため、2バッチ目以降で失敗した場合は部分的に削除された状態になり得る。
+  /// （現行の一覧取得上限 [defaultRecipesLimit] = 100件の範囲では1バッチで完了する）
   Future<void> deleteRecipes(String uid, List<String> recipeIds) async {
     if (!isValidDocumentId(uid)) {
       throw const RecipeFailure('ユーザーIDが不正です。');

@@ -152,5 +152,60 @@ void main() {
       expect(RecipeSearch.filter(sampleRecipes, ''), sampleRecipes);
       expect(RecipeSearch.filter(sampleRecipes, '   　  '), sampleRecipes);
     });
+
+    test('半角カタカナの半濁点・濁点を正しく合成して検索できる', () {
+      expect(
+        RecipeSearch.normalize('ﾊﾟｽﾀ'),
+        'ぱすた',
+      );
+      expect(
+        RecipeSearch.normalize('ｶﾞｰﾘｯｸ'),
+        'がーりっく',
+      );
+      expect(
+        RecipeSearch.filter(sampleRecipes, 'ﾊﾟｽﾀ').map((r) => r.id),
+        ['r3'],
+      );
+      expect(
+        RecipeSearch.filter(sampleRecipes, 'ｼｮｳｶﾞ').map((r) => r.id),
+        ['r2'],
+      );
+    });
+
+    test('連続空白・タブ・改行を含むクエリでAND検索できる', () {
+      expect(
+        RecipeSearch.filter(sampleRecipes, '  しょうゆ\t\n  しょうが  ').map((r) => r.id),
+        ['r2'],
+      );
+    });
+
+    test('複合語が短い語より優先置換される（長ねぎ・ごま油）', () {
+      expect(RecipeSearch.normalize('長ねぎ'), 'ながねぎ');
+      expect(RecipeSearch.normalize('ごま油'), 'ごまあぶら');
+      expect(RecipeSearch.normalize('胡麻油'), 'ごまあぶら');
+      expect(RecipeSearch.normalize('胡麻'), 'ごま');
+      expect(
+        RecipeSearch.filter(sampleRecipes, '白葱').map((r) => r.id),
+        ['r2'],
+      );
+    });
+
+    test('長文クエリは maxQueryLength で切り詰められて安全に処理される', () {
+      final longQuery = 'しょうゆ${' ' * (RecipeSearch.maxQueryLength * 2)}';
+      expect(
+        RecipeSearch.filter(sampleRecipes, longQuery).map((r) => r.id),
+        ['r1', 'r2'],
+      );
+      final paddedQuery = '${'a' * RecipeSearch.maxQueryLength}しょうゆ';
+      expect(RecipeSearch.tokenizeQuery(paddedQuery), ['a' * RecipeSearch.maxQueryLength]);
+    });
+
+    test('RecipeSearchIndex でも通常フィルタと同じ結果が返る', () {
+      final index = RecipeSearchIndex.fromRecipes(sampleRecipes);
+      expect(index.filter('').length, sampleRecipes.length);
+      expect(index.filter('しょうゆ しょうが').map((r) => r.id), ['r2']);
+      expect(index.filter('ﾊﾟｽﾀ ﾌﾟﾁﾄﾏﾄ').map((r) => r.id), ['r3']);
+      expect(index.filter('存在しない'), isEmpty);
+    });
   });
 }

@@ -1,21 +1,25 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
-import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
+import 'package:recipe_pocket/features/home/presentation/widgets/home_empty_views.dart';
+import 'package:recipe_pocket/features/home/presentation/widgets/recipe_grid_card.dart';
+import 'package:recipe_pocket/features/home/presentation/widgets/recipe_search_bar.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe_search.dart';
 import 'package:recipe_pocket/features/recipes/presentation/add_recipe_sheet.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
-import 'package:recipe_pocket/features/recipes/presentation/widgets/recipe_rating_stars.dart';
 
 /// 登録済みレシピ一覧とレシピ追加エントリーポイントを提供するホーム画面。
 ///
 /// レシピ名・材料名などの検索（表記ブレ吸収・AND検索）と、
 /// 複数選択による一括削除に対応する。
+/// 現在は [RecipeRepository.defaultRecipesLimit]（最新100件）を対象に
+/// クライアント側で検索を行う。
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
@@ -24,16 +28,30 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
+  static const int _imageDeleteConcurrency = 5;
+
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   bool _isSelectionMode = false;
   final Set<String> _selectedIds = <String>{};
   bool _isDeleting = false;
 
+  // build ごとの全レシピ再正規化を防ぐための検索インデックスキャッシュ
+  List<Recipe>? _cachedRecipes;
+  RecipeSearchIndex? _searchIndex;
+
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  RecipeSearchIndex _resolveSearchIndex(List<Recipe> allRecipes) {
+    if (!identical(_cachedRecipes, allRecipes) || _searchIndex == null) {
+      _cachedRecipes = allRecipes;
+      _searchIndex = RecipeSearchIndex.fromRecipes(allRecipes);
+    }
+    return _searchIndex!;
   }
 
   void _onSearchChanged(String value) {
@@ -89,7 +107,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     });
   }
 
-  Future<void> _confirmAndDeleteSelected(List<Recipe> allRecipes) async {
+  Future<void> _confirmAndDeleteSelected(
+    List<Recipe> allRecipes,
+    List<Recipe> visibleRecipes,
+  ) async {
     if (_isDeleting) {
       return;
     }
@@ -100,11 +121,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
 
+    final visibleIds = visibleRecipes.map((r) => r.id).toSet();
+    final hiddenSelectedCount = targets
+        .where((recipe) => !visibleIds.contains(recipe.id))
+        .length;
+    final message = hiddenSelectedCount > 0
+        ? '選択したレシピを削除します。この操作は元に戻せません。\n（現在の検索結果外の$hiddenSelectedCount件も含まれます）'
+        : '選択したレシピを削除します。この操作は元に戻せません。';
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('${targets.length}件のレシピを削除しますか？'),
-        content: const Text('選択したレシピを削除します。この操作は元に戻せません。'),
+        content: Text(message),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -136,16 +165,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         return;
       }
 
-      final imageUpdater = ref.read(recipeImageUpdaterProvider);
-      await Future.wait(
-        targets.map((recipe) async {
-          try {
-            await imageUpdater.deleteRecipeImageIfPresent(recipe);
-          } catch (_) {
-            // 画像削除失敗は本体削除の完了通知を妨げない
-          }
-        }),
-      );
+      await _deleteImagesWithConcurrencyLimit(targets);
       if (!mounted) {
         return;
       }
@@ -167,6 +187,50 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  /// 帯域・レート制限を抑えるため、UID を1回だけ解決し並列数を制限して画像を削除する。
+  Future<void> _deleteImagesWithConcurrencyLimit(List<Recipe> targets) async {
+    final targetsWithImage = targets
+        .where(
+          (recipe) =>
+              recipe.imageStoragePath != null &&
+              recipe.imageStoragePath!.isNotEmpty,
+        )
+        .toList(growable: false);
+    if (targetsWithImage.isEmpty) {
+      return;
+    }
+
+    final imageUpdater = ref.read(recipeImageUpdaterProvider);
+    final ownerUid = await imageUpdater.resolveUid();
+    if (ownerUid == null || ownerUid.isEmpty) {
+      return;
+    }
+
+    for (var i = 0; i < targetsWithImage.length; i += _imageDeleteConcurrency) {
+      final end = (i + _imageDeleteConcurrency < targetsWithImage.length)
+          ? i + _imageDeleteConcurrency
+          : targetsWithImage.length;
+      final chunk = targetsWithImage.sublist(i, end);
+      await Future.wait(
+        chunk.map((recipe) async {
+          try {
+            await imageUpdater.deleteRecipeImageIfPresent(
+              recipe,
+              ownerUid: ownerUid,
+            );
+          } catch (e, st) {
+            // 画像削除失敗は本体削除の完了通知を妨げない
+            if (kDebugMode) {
+              debugPrint(
+                'failed to delete recipe image (recipeId=${recipe.id}): $e\n$st',
+              );
+            }
+          }
+        }),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listenRecipeError(context);
@@ -174,13 +238,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final displayName = resolveUserDisplayName(user);
     final recipesAsync = ref.watch(recipesProvider);
     final allRecipes = recipesAsync.value ?? const <Recipe>[];
-    final filteredRecipes = RecipeSearch.filter(allRecipes, _searchQuery);
+    final filteredRecipes = _resolveSearchIndex(allRecipes).filter(_searchQuery);
 
-    // すでに別操作で削除されたレシピIDを選択カウントから除外する
-    final existingIds = allRecipes.map((r) => r.id).toSet();
-    final effectiveSelectedCount = _selectedIds
-        .where(existingIds.contains)
-        .length;
+    // 非選択時は不要な Set 生成をスキップし、選択時のみ削除済みIDをカウントから除外する
+    final int effectiveSelectedCount;
+    if (_selectedIds.isEmpty) {
+      effectiveSelectedCount = 0;
+    } else {
+      final existingIds = allRecipes.map((r) => r.id).toSet();
+      effectiveSelectedCount = _selectedIds.where(existingIds.contains).length;
+    }
     final allVisibleSelected =
         filteredRecipes.isNotEmpty &&
         filteredRecipes.every((recipe) => _selectedIds.contains(recipe.id));
@@ -239,13 +306,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
           data: (recipes) {
             if (recipes.isEmpty) {
-              return _EmptyRecipesView(displayName: displayName);
+              return EmptyRecipesView(displayName: displayName);
             }
             return Column(
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                  child: _RecipeSearchBar(
+                  child: RecipeSearchBar(
                     controller: _searchController,
                     hasQuery: _searchQuery.isNotEmpty,
                     onChanged: _onSearchChanged,
@@ -254,7 +321,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
                 Expanded(
                   child: filteredRecipes.isEmpty
-                      ? _EmptySearchView(
+                      ? EmptySearchView(
                           query: _searchQuery.trim(),
                           onClear: _clearSearch,
                         )
@@ -271,7 +338,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           itemBuilder: (context, index) {
                             final recipe = filteredRecipes[index];
                             final isSelected = _selectedIds.contains(recipe.id);
-                            return _RecipeCard(
+                            return RecipeGridCard(
                               recipe: recipe,
                               isSelectionMode: _isSelectionMode,
                               isSelected: isSelected,
@@ -352,7 +419,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           IconButton(
             onPressed: selectedCount == 0
                 ? null
-                : () => _confirmAndDeleteSelected(allRecipes),
+                : () => _confirmAndDeleteSelected(allRecipes, visibleRecipes),
             icon: Icon(
               Icons.delete_outline_rounded,
               color: selectedCount == 0 ? null : colorScheme.error,
@@ -360,362 +427,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             tooltip: '選択したレシピを削除',
           ),
       ],
-    );
-  }
-}
-
-class _RecipeSearchBar extends StatelessWidget {
-  const _RecipeSearchBar({
-    required this.controller,
-    required this.hasQuery,
-    required this.onChanged,
-    required this.onClear,
-  });
-
-  final TextEditingController controller;
-  final bool hasQuery;
-  final ValueChanged<String> onChanged;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return TextField(
-      controller: controller,
-      onChanged: onChanged,
-      textInputAction: TextInputAction.search,
-      decoration: InputDecoration(
-        hintText: 'レシピ名・材料で検索',
-        prefixIcon: const Icon(Icons.search_rounded),
-        suffixIcon: hasQuery
-            ? IconButton(
-                onPressed: onClear,
-                icon: const Icon(Icons.close_rounded),
-                tooltip: '検索をクリア',
-              )
-            : null,
-        filled: true,
-        fillColor: Colors.white,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 12,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.7),
-          ),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.7),
-          ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: colorScheme.primary, width: 1.5),
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptySearchView extends StatelessWidget {
-  const _EmptySearchView({
-    required this.query,
-    required this.onClear,
-  });
-
-  final String query;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.search_off_rounded,
-              size: 48,
-              color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '「$query」に一致するレシピが\n見つかりませんでした',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '別のキーワードや材料名でお試しください。',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            FilledButton.tonal(
-              onPressed: onClear,
-              child: const Text('検索をクリア'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyRecipesView extends StatelessWidget {
-  const _EmptyRecipesView({required this.displayName});
-
-  final String displayName;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 72,
-              height: 72,
-              decoration: BoxDecoration(
-                color: colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Icon(
-                Icons.restaurant_menu_rounded,
-                size: 36,
-                color: colorScheme.primary,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'ようこそ、$displayName さん',
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'まだレシピが登録されていません。\n最初のレシピを追加しましょう。',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-                height: 1.5,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: () => showAddRecipeSheet(context),
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('レシピを登録する'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _RecipeCard extends StatelessWidget {
-  const _RecipeCard({
-    required this.recipe,
-    required this.isSelectionMode,
-    required this.isSelected,
-    required this.onTap,
-    required this.onLongPress,
-  });
-
-  final Recipe recipe;
-  final bool isSelectionMode;
-  final bool isSelected;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Card(
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: isSelected
-              ? colorScheme.primary
-              : colorScheme.outlineVariant.withValues(alpha: 0.6),
-          width: isSelected ? 2 : 1,
-        ),
-      ),
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (isSafeImageUrl(recipe.imageUrl))
-                    CachedNetworkImage(
-                      imageUrl: recipe.imageUrl!,
-                      fit: BoxFit.cover,
-                      memCacheWidth: 400,
-                      placeholder: (_, _) =>
-                          _buildImagePlaceholder(colorScheme),
-                      errorWidget: (_, _, _) =>
-                          _buildImagePlaceholder(colorScheme),
-                    )
-                  else
-                    _buildImagePlaceholder(colorScheme),
-                  if (isSelected)
-                    Positioned.fill(
-                      child: ColoredBox(
-                        color: colorScheme.primary.withValues(alpha: 0.14),
-                      ),
-                    ),
-                  if (isSelectionMode)
-                    Positioned(
-                      top: 8,
-                      left: 8,
-                      child: Container(
-                        width: 24,
-                        height: 24,
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? colorScheme.primary
-                              : colorScheme.surface.withValues(alpha: 0.9),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: isSelected
-                                ? colorScheme.primary
-                                : colorScheme.outline,
-                            width: 1.5,
-                          ),
-                        ),
-                        child: isSelected
-                            ? Icon(
-                                Icons.check_rounded,
-                                size: 16,
-                                color: colorScheme.onPrimary,
-                              )
-                            : null,
-                      ),
-                    ),
-                  if (recipe.isFavorite)
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: colorScheme.surface.withValues(alpha: 0.9),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.favorite_rounded,
-                          size: 16,
-                          color: colorScheme.primary,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    recipe.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      if (recipe.rating != null) ...[
-                        RecipeRatingStars(rating: recipe.rating!),
-                        const SizedBox(width: 8),
-                      ],
-                      Flexible(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (recipe.cookingTimeMinutes != null) ...[
-                              Icon(
-                                Icons.timer_outlined,
-                                size: 14,
-                                color: colorScheme.onSurfaceVariant,
-                              ),
-                              const SizedBox(width: 2),
-                              Flexible(
-                                child: Text(
-                                  '${recipe.cookingTimeMinutes}分',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                            ] else
-                              Flexible(
-                                child: Text(
-                                  recipe.formattedServings,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildImagePlaceholder(ColorScheme colorScheme) {
-    return Container(
-      color: colorScheme.primaryContainer.withValues(alpha: 0.45),
-      child: Icon(
-        Icons.restaurant_menu_rounded,
-        size: 40,
-        color: colorScheme.primary.withValues(alpha: 0.7),
-      ),
     );
   }
 }

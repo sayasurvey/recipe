@@ -11,6 +11,9 @@ final recipeRepositoryProvider = Provider<RecipeRepository>((ref) {
 });
 
 /// ログイン中ユーザーのレシピ一覧を購読する Provider。
+///
+/// 現在は [RecipeRepository.defaultRecipesLimit]（最新100件）を取得しており、
+/// ホーム画面のクライアント側検索の対象もこの範囲に限定される。
 final recipesProvider = StreamProvider<List<Recipe>>((ref) {
   final uid = ref.watch(
     authStateChangesProvider.select((asyncUser) => asyncUser.value?.uid),

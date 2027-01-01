@@ -88,7 +88,6 @@ class RecipeSearch {
     'ぶり': ['鰤'],
     'あさり': ['浅蜊'],
     'ほたて': ['帆立'],
-    'しらす': [],
     'ういんなー': ['ウインナー', 'ウィンナー', 'ソーセージ'],
 
     // 野菜・きのこ・香味野菜
@@ -158,37 +157,57 @@ class RecipeSearch {
     'とんじる': ['豚汁'],
   };
 
-  /// 長い別表記から順に置換するための正規化済みエントリ一覧。
-  static final List<_SynonymReplacement> _replacements = _buildReplacements();
+  /// 検索クエリの最大文字数（長文入力によるUIスレッド占有を防止）。
+  static const int maxQueryLength = 100;
 
-  static List<_SynonymReplacement> _buildReplacements() {
-    final entries = <_SynonymReplacement>[];
+  /// 1パスの正規表現置換で使用する、正規化済み別表記 → 代表表記のマップ。
+  static final Map<String, String> _replacementMap = _buildReplacementMap();
+
+  /// 連鎖置換を防ぐため、長い別表記から順に並べた1パス置換用正規表現。
+  static final RegExp? _replacementPattern = _buildReplacementPattern();
+
+  static Map<String, String> _buildReplacementMap() {
+    final map = <String, String>{};
     for (final entry in _canonicalSynonyms.entries) {
       final canonical = _normalizeCharacters(entry.key);
       for (final variant in entry.value) {
         final normalizedVariant = _normalizeCharacters(variant);
         if (normalizedVariant.isNotEmpty && normalizedVariant != canonical) {
-          entries.add(_SynonymReplacement(normalizedVariant, canonical));
+          map[normalizedVariant] = canonical;
         }
       }
     }
-    // 複合語（「長ねぎ」「ごま油」など）を短い語より先に置換するため、長さ降順でソートする。
-    entries.sort((a, b) => b.from.length.compareTo(a.from.length));
-    return List.unmodifiable(entries);
+    return Map.unmodifiable(map);
+  }
+
+  static RegExp? _buildReplacementPattern() {
+    if (_replacementMap.isEmpty) {
+      return null;
+    }
+    // 複合語（「長ねぎ」「ごま油」など）を短い語より先にマッチさせるため、長さ降順でソートする。
+    final keys = _replacementMap.keys.toList(growable: false)
+      ..sort((a, b) => b.length.compareTo(a.length));
+    final pattern = keys.map(RegExp.escape).join('|');
+    return RegExp(pattern);
   }
 
   /// 検索クエリとレシピ文字列の両方に適用する正規化処理。
+  ///
+  /// 1パスの正規表現置換（[RegExp.replaceAllMapped]）を使うことで、
+  /// 置換結果が後続ルールに再ヒットする連鎖置換を構造的に防止する。
   static String normalize(String input) {
-    var result = _normalizeCharacters(input);
-    if (result.isEmpty) {
-      return result;
+    final normalized = _normalizeCharacters(input);
+    if (normalized.isEmpty) {
+      return normalized;
     }
-    for (final replacement in _replacements) {
-      if (result.contains(replacement.from)) {
-        result = result.replaceAll(replacement.from, replacement.to);
-      }
+    final pattern = _replacementPattern;
+    if (pattern == null) {
+      return normalized;
     }
-    return result;
+    return normalized.replaceAllMapped(
+      pattern,
+      (match) => _replacementMap[match[0]!] ?? match[0]!,
+    );
   }
 
   /// 半角/全角・カタカナ/ひらがな・大文字/小文字の揺れを吸収する。
@@ -273,8 +292,13 @@ class RecipeSearch {
   }
 
   /// 検索クエリを空白区切りの正規化済みトークン一覧へ分解する。
+  ///
+  /// 極端に長い入力でメインスレッドが占有されないよう、[maxQueryLength] で切り詰める。
   static List<String> tokenizeQuery(String query) {
-    final normalized = normalize(query);
+    final boundedQuery = query.length > maxQueryLength
+        ? query.substring(0, maxQueryLength)
+        : query;
+    final normalized = normalize(boundedQuery);
     if (normalized.isEmpty) {
       return const [];
     }
@@ -284,12 +308,8 @@ class RecipeSearch {
         .toList(growable: false);
   }
 
-  /// [recipe] のタイトル・材料名・備考・味のメモに対して検索トークンがすべて一致するか判定する。
-  static bool matches(Recipe recipe, List<String> queryTokens) {
-    if (queryTokens.isEmpty) {
-      return true;
-    }
-
+  /// [recipe] のタイトル・材料名・備考・味のメモを結合して正規化した検索用文字列を返す。
+  static String buildNormalizedHaystack(Recipe recipe) {
     final haystackBuffer = StringBuffer()..write(recipe.title);
     for (final ingredient in recipe.ingredients) {
       haystackBuffer
@@ -306,8 +326,15 @@ class RecipeSearch {
         ..write(' ')
         ..write(recipe.tasteMemo);
     }
+    return normalize(haystackBuffer.toString());
+  }
 
-    final normalizedHaystack = normalize(haystackBuffer.toString());
+  /// [recipe] のタイトル・材料名・備考・味のメモに対して検索トークンがすべて一致するか判定する。
+  static bool matches(Recipe recipe, List<String> queryTokens) {
+    if (queryTokens.isEmpty) {
+      return true;
+    }
+    final normalizedHaystack = buildNormalizedHaystack(recipe);
     for (final token in queryTokens) {
       if (!normalizedHaystack.contains(token)) {
         return false;
@@ -426,9 +453,43 @@ class RecipeSearch {
   };
 }
 
-class _SynonymReplacement {
-  const _SynonymReplacement(this.from, this.to);
+/// レシピごとの正規化済み検索テキストをキャッシュし、検索時の再正規化を避けるインデックス。
+class RecipeSearchIndex {
+  RecipeSearchIndex._(this.recipes, this._normalizedHaystacks);
 
-  final String from;
-  final String to;
+  /// [recipes] から検索インデックスを構築する。
+  factory RecipeSearchIndex.fromRecipes(List<Recipe> recipes) {
+    final haystacks = List<String>.generate(
+      recipes.length,
+      (index) => RecipeSearch.buildNormalizedHaystack(recipes[index]),
+      growable: false,
+    );
+    return RecipeSearchIndex._(recipes, haystacks);
+  }
+
+  final List<Recipe> recipes;
+  final List<String> _normalizedHaystacks;
+
+  /// キャッシュ済みの正規化済み文字列を使って [query] に一致するレシピ一覧を返す。
+  List<Recipe> filter(String query) {
+    final tokens = RecipeSearch.tokenizeQuery(query);
+    if (tokens.isEmpty) {
+      return recipes;
+    }
+    final results = <Recipe>[];
+    for (var i = 0; i < recipes.length; i++) {
+      final haystack = _normalizedHaystacks[i];
+      var matchesAll = true;
+      for (final token in tokens) {
+        if (!haystack.contains(token)) {
+          matchesAll = false;
+          break;
+        }
+      }
+      if (matchesAll) {
+        results.add(recipes[i]);
+      }
+    }
+    return List.unmodifiable(results);
+  }
 }

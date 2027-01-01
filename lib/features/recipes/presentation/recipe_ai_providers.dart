@@ -119,12 +119,18 @@ class RecipeImageUpdater {
   Future<String?> resolveUid() => resolveCurrentUid(_ref);
 
   /// 対象レシピに Storage 画像が紐付いていれば安全に削除する。
-  Future<void> deleteRecipeImageIfPresent(Recipe recipe) async {
+  ///
+  /// 一括削除などでは呼び出し元で取得した [ownerUid] を渡すことで、
+  /// 毎回の UID 解決（`resolveCurrentUid`）を省略できる。
+  Future<void> deleteRecipeImageIfPresent(
+    Recipe recipe, {
+    String? ownerUid,
+  }) async {
     final imagePath = recipe.imageStoragePath;
     if (imagePath == null || imagePath.isEmpty) {
       return;
     }
-    final uid = await resolveCurrentUid(_ref);
+    final uid = ownerUid ?? await resolveCurrentUid(_ref);
     if (uid == null || uid.isEmpty) {
       return;
     }

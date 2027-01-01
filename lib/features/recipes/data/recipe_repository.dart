@@ -23,6 +23,9 @@ class RecipeRepository {
   /// レシピ一覧購読のデフォルト取得件数上限。
   static const int defaultRecipesLimit = 100;
 
+  /// Firestore の WriteBatch 1回あたりの最大操作件数。
+  static const int maxBatchDeleteSize = 500;
+
   final FirebaseFirestore _firestore;
 
   CollectionReference<Map<String, dynamic>> _recipesCollection(String uid) {
@@ -178,6 +181,43 @@ class RecipeRepository {
     }
     try {
       await _recipesCollection(uid).doc(recipeId).delete();
+    } on FirebaseException catch (e) {
+      throw _mapFirebaseException(e, fallback: 'レシピの削除に失敗しました。');
+    } catch (_) {
+      throw const RecipeFailure('レシピの削除に失敗しました。時間をおいて再試行してください。');
+    }
+  }
+
+  /// 複数のレシピを WriteBatch で一括削除する。
+  ///
+  /// Firestore の 1 バッチ上限（[maxBatchDeleteSize] 件）を超える場合は複数バッチに分割してコミットする。
+  /// 分割コミットはアトミックではないため、2バッチ目以降で失敗した場合は部分的に削除された状態になり得る。
+  /// （現行の一覧取得上限 [defaultRecipesLimit] = 100件の範囲では1バッチで完了する）
+  Future<void> deleteRecipes(String uid, List<String> recipeIds) async {
+    if (!isValidDocumentId(uid)) {
+      throw const RecipeFailure('ユーザーIDが不正です。');
+    }
+    final uniqueIds = recipeIds.toSet().toList(growable: false);
+    if (uniqueIds.isEmpty) {
+      return;
+    }
+    for (final recipeId in uniqueIds) {
+      if (!isValidDocumentId(recipeId)) {
+        throw const RecipeFailure('削除対象のレシピが見つかりません。');
+      }
+    }
+    try {
+      final collection = _recipesCollection(uid);
+      for (var i = 0; i < uniqueIds.length; i += maxBatchDeleteSize) {
+        final end = (i + maxBatchDeleteSize < uniqueIds.length)
+            ? i + maxBatchDeleteSize
+            : uniqueIds.length;
+        final batch = _firestore.batch();
+        for (var j = i; j < end; j++) {
+          batch.delete(collection.doc(uniqueIds[j]));
+        }
+        await batch.commit();
+      }
     } on FirebaseException catch (e) {
       throw _mapFirebaseException(e, fallback: 'レシピの削除に失敗しました。');
     } catch (_) {

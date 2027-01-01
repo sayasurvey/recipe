@@ -11,6 +11,9 @@ final recipeRepositoryProvider = Provider<RecipeRepository>((ref) {
 });
 
 /// ログイン中ユーザーのレシピ一覧を購読する Provider。
+///
+/// 現在は [RecipeRepository.defaultRecipesLimit]（最新100件）を取得しており、
+/// ホーム画面のクライアント側検索の対象もこの範囲に限定される。
 final recipesProvider = StreamProvider<List<Recipe>>((ref) {
   final uid = ref.watch(
     authStateChangesProvider.select((asyncUser) => asyncUser.value?.uid),
@@ -67,6 +70,18 @@ class RecipeController extends Notifier<AsyncValue<void>> {
     final result = await _runAction<bool>(
       (uid) async {
         await ref.read(recipeRepositoryProvider).deleteRecipe(uid, recipeId);
+        return true;
+      },
+      fallbackErrorMessage: 'レシピの削除に失敗しました。',
+    );
+    return result ?? false;
+  }
+
+  /// 複数のレシピを一括削除する。
+  Future<bool> deleteRecipes(List<String> recipeIds) async {
+    final result = await _runAction<bool>(
+      (uid) async {
+        await ref.read(recipeRepositoryProvider).deleteRecipes(uid, recipeIds);
         return true;
       },
       fallbackErrorMessage: 'レシピの削除に失敗しました。',

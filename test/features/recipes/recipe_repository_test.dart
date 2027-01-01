@@ -233,17 +233,52 @@ class _IdCounter {
   int next() => ++value;
 }
 
+class _FakeWriteBatch extends Fake implements WriteBatch {
+  _FakeWriteBatch(this._store, this._onCommit, {this.errorToThrow});
+
+  final Map<String, Map<String, dynamic>> _store;
+  final void Function() _onCommit;
+  final Object? errorToThrow;
+  final List<String> _deletePaths = [];
+
+  @override
+  void delete(DocumentReference<Object?> document) {
+    _deletePaths.add(document.path);
+  }
+
+  @override
+  Future<void> commit() async {
+    if (errorToThrow != null) {
+      throw errorToThrow!;
+    }
+    for (final path in _deletePaths) {
+      _store.remove(path);
+    }
+    _onCommit();
+  }
+}
+
 class _FakeFirestore extends Fake implements FirebaseFirestore {
   _FakeFirestore({this.errorToThrow});
 
   final Map<String, Map<String, dynamic>> store = {};
   final Object? errorToThrow;
+  int batchCommitCount = 0;
 
   @override
   CollectionReference<Map<String, dynamic>> collection(String collectionPath) {
     return _FakeCollectionReference(
       collectionPath,
       store,
+      errorToThrow: errorToThrow,
+    );
+  }
+
+  @override
+  WriteBatch batch() {
+    return _FakeWriteBatch(
+      store,
+      () => batchCommitCount++,
       errorToThrow: errorToThrow,
     );
   }
@@ -410,6 +445,106 @@ void main() {
     await repository.deleteRecipe('user_1', 'r1');
 
     expect(fakeFirestore.store.containsKey('users/user_1/recipes/r1'), isFalse);
+  });
+
+  group('deleteRecipes', () {
+    test('複数レシピを一括削除し、重複IDは無視する', () async {
+      fakeFirestore.store['users/user_1/recipes/r1'] = {'id': 'r1', 'title': 'A'};
+      fakeFirestore.store['users/user_1/recipes/r2'] = {'id': 'r2', 'title': 'B'};
+      fakeFirestore.store['users/user_1/recipes/r3'] = {'id': 'r3', 'title': 'C'};
+
+      await repository.deleteRecipes('user_1', ['r1', 'r3', 'r1']);
+
+      expect(fakeFirestore.store.containsKey('users/user_1/recipes/r1'), isFalse);
+      expect(fakeFirestore.store.containsKey('users/user_1/recipes/r2'), isTrue);
+      expect(fakeFirestore.store.containsKey('users/user_1/recipes/r3'), isFalse);
+      expect(fakeFirestore.batchCommitCount, 1);
+    });
+
+    test('空リストの場合はバッチを実行しない', () async {
+      await repository.deleteRecipes('user_1', const []);
+      expect(fakeFirestore.batchCommitCount, 0);
+    });
+
+    test('上限件数を超える場合はバッチを分割して削除する', () async {
+      final total = RecipeRepository.maxBatchDeleteSize + 2;
+      final ids = <String>[];
+      for (var i = 0; i < total; i++) {
+        final id = 'r$i';
+        ids.add(id);
+        fakeFirestore.store['users/user_1/recipes/$id'] = {
+          'id': id,
+          'title': 'レシピ$i',
+        };
+      }
+
+      await repository.deleteRecipes('user_1', ids);
+
+      expect(fakeFirestore.store, isEmpty);
+      expect(fakeFirestore.batchCommitCount, 2);
+    });
+
+    test('不正な uid または recipeId を含む場合は RecipeFailure を投げる', () async {
+      await expectLater(
+        repository.deleteRecipes('bad/uid', ['r1']),
+        throwsA(isA<RecipeFailure>()),
+      );
+      await expectLater(
+        repository.deleteRecipes('user_1', ['r1', 'a/b']),
+        throwsA(isA<RecipeFailure>()),
+      );
+      expect(fakeFirestore.batchCommitCount, 0);
+    });
+
+    test('FirebaseException および予期しない例外を RecipeFailure に変換する', () async {
+      final permissionRepo = RecipeRepository(
+        firestore: _FakeFirestore(
+          errorToThrow: FirebaseException(
+            plugin: 'cloud_firestore',
+            code: 'permission-denied',
+          ),
+        ),
+      );
+      await expectLater(
+        permissionRepo.deleteRecipes('user_1', ['r1']),
+        throwsA(
+          isA<RecipeFailure>().having(
+            (e) => e.code,
+            'code',
+            'permission-denied',
+          ),
+        ),
+      );
+
+      final unavailableRepo = RecipeRepository(
+        firestore: _FakeFirestore(
+          errorToThrow: FirebaseException(
+            plugin: 'cloud_firestore',
+            code: 'unavailable',
+          ),
+        ),
+      );
+      await expectLater(
+        unavailableRepo.deleteRecipes('user_1', ['r1']),
+        throwsA(
+          isA<RecipeFailure>().having((e) => e.code, 'code', 'unavailable'),
+        ),
+      );
+
+      final unexpectedRepo = RecipeRepository(
+        firestore: _FakeFirestore(errorToThrow: StateError('boom')),
+      );
+      await expectLater(
+        unexpectedRepo.deleteRecipes('user_1', ['r1']),
+        throwsA(
+          isA<RecipeFailure>().having(
+            (e) => e.message,
+            'message',
+            'レシピの削除に失敗しました。時間をおいて再試行してください。',
+          ),
+        ),
+      );
+    });
   });
 
   group('updateRecipeImage', () {

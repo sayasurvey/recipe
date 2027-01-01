@@ -68,6 +68,12 @@ class CreatedRecipeResult {
 class RecipeImageUpdater {
   const RecipeImageUpdater(this._ref);
 
+  /// 一括画像削除のデフォルト同時実行数。
+  static const int defaultImageDeleteConcurrency = 5;
+
+  /// 一括画像削除時の1件あたりデフォルトタイムアウト。
+  static const Duration defaultImageDeleteTimeout = Duration(seconds: 15);
+
   final Ref _ref;
 
   /// 既存レシピのサムネイル画像をアップロードして Firestore を更新する。
@@ -119,18 +125,79 @@ class RecipeImageUpdater {
   Future<String?> resolveUid() => resolveCurrentUid(_ref);
 
   /// 対象レシピに Storage 画像が紐付いていれば安全に削除する。
-  Future<void> deleteRecipeImageIfPresent(Recipe recipe) async {
+  ///
+  /// 一括削除などでは呼び出し元で取得した [ownerUid] を渡すことで、
+  /// 毎回の UID 解決（`resolveCurrentUid`）を省略できる。
+  Future<void> deleteRecipeImageIfPresent(
+    Recipe recipe, {
+    String? ownerUid,
+  }) async {
     final imagePath = recipe.imageStoragePath;
     if (imagePath == null || imagePath.isEmpty) {
       return;
     }
-    final uid = await resolveCurrentUid(_ref);
+    final uid = ownerUid ?? await resolveCurrentUid(_ref);
     if (uid == null || uid.isEmpty) {
       return;
     }
     await _ref
         .read(recipeImageStorageProvider)
         .deleteByPath(imagePath, ownerUid: uid);
+  }
+
+  /// 複数レシピに紐付く Storage 画像を、UID 解決を1回に抑え並列数を制限して削除する。
+  ///
+  /// 1件ごとの失敗・タイムアウトは捕捉して残りの削除を継続し、失敗したレシピID一覧を返す。
+  Future<List<String>> deleteRecipeImagesWithLimit(
+    List<Recipe> targets, {
+    int concurrency = defaultImageDeleteConcurrency,
+    Duration timeout = defaultImageDeleteTimeout,
+  }) async {
+    final targetsWithImage = targets
+        .where(
+          (recipe) =>
+              recipe.imageStoragePath != null &&
+              recipe.imageStoragePath!.isNotEmpty,
+        )
+        .toList(growable: false);
+    if (targetsWithImage.isEmpty) {
+      return const [];
+    }
+
+    final ownerUid = await resolveUid();
+    if (ownerUid == null || ownerUid.isEmpty) {
+      return targetsWithImage.map((r) => r.id).toList(growable: false);
+    }
+
+    final safeConcurrency = concurrency < 1 ? 1 : concurrency;
+    final failedRecipeIds = <String>[];
+
+    for (var i = 0; i < targetsWithImage.length; i += safeConcurrency) {
+      final end = (i + safeConcurrency < targetsWithImage.length)
+          ? i + safeConcurrency
+          : targetsWithImage.length;
+      final chunk = targetsWithImage.sublist(i, end);
+      await Future.wait(
+        chunk.map((recipe) async {
+          try {
+            await deleteRecipeImageIfPresent(
+              recipe,
+              ownerUid: ownerUid,
+            ).timeout(timeout);
+          } catch (e, st) {
+            failedRecipeIds.add(recipe.id);
+            // TODO(observability): Crashlytics 導入後は非致命的エラーとして記録する
+            if (kDebugMode) {
+              debugPrint(
+                'failed to delete recipe image (recipeId=${recipe.id}): $e\n$st',
+              );
+            }
+          }
+        }),
+      );
+    }
+
+    return List.unmodifiable(failedRecipeIds);
   }
 
   /// 新規レシピと生成済みサムネイル（任意）をまとめて登録する。

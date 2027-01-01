@@ -20,11 +20,14 @@ class _FakeRecipeRepository extends Fake implements RecipeRepository {
     this.createHandler,
     this.updateHandler,
     this.deleteHandler,
+    this.deleteRecipesHandler,
   });
 
   final Future<String> Function(String uid, Recipe recipe)? createHandler;
   final Future<void> Function(String uid, Recipe recipe)? updateHandler;
   final Future<void> Function(String uid, String recipeId)? deleteHandler;
+  final Future<void> Function(String uid, List<String> recipeIds)?
+  deleteRecipesHandler;
 
   bool watchRecipeCancelled = false;
 
@@ -64,6 +67,13 @@ class _FakeRecipeRepository extends Fake implements RecipeRepository {
   Future<void> deleteRecipe(String uid, String recipeId) async {
     if (deleteHandler != null) {
       await deleteHandler!(uid, recipeId);
+    }
+  }
+
+  @override
+  Future<void> deleteRecipes(String uid, List<String> recipeIds) async {
+    if (deleteRecipesHandler != null) {
+      await deleteRecipesHandler!(uid, recipeIds);
     }
   }
 }
@@ -214,5 +224,93 @@ void main() {
 
     expect(find.text('削除エラー'), findsOneWidget);
     expect(capturedRef.read(recipeControllerProvider).hasError, isFalse);
+  });
+
+  group('RecipeController.deleteRecipes', () {
+    test('成功時に true を返し、リポジトリへ委譲する', () async {
+      List<String>? capturedIds;
+      final fakeRepo = _FakeRecipeRepository(
+        deleteRecipesHandler: (uid, recipeIds) async {
+          expect(uid, 'user_1');
+          capturedIds = recipeIds;
+        },
+      );
+      final container = ProviderContainer(
+        retry: (_, _) => null,
+        overrides: [
+          authStateChangesProvider.overrideWith(
+            (ref) => Stream.value(_FakeUser()),
+          ),
+          recipeRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final authSub = container.listen(authStateChangesProvider, (_, _) {});
+      addTearDown(authSub.close);
+      await container.read(authStateChangesProvider.future);
+
+      final result = await container
+          .read(recipeControllerProvider.notifier)
+          .deleteRecipes(['r1', 'r2']);
+
+      expect(result, isTrue);
+      expect(capturedIds, ['r1', 'r2']);
+      expect(container.read(recipeControllerProvider).hasError, isFalse);
+    });
+
+    test('RecipeFailure 発生時は false を返しエラー状態に遷移する', () async {
+      final fakeRepo = _FakeRecipeRepository(
+        deleteRecipesHandler: (_, _) async =>
+            throw const RecipeFailure('一括削除失敗'),
+      );
+      final container = ProviderContainer(
+        retry: (_, _) => null,
+        overrides: [
+          authStateChangesProvider.overrideWith(
+            (ref) => Stream.value(_FakeUser()),
+          ),
+          recipeRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final authSub = container.listen(authStateChangesProvider, (_, _) {});
+      addTearDown(authSub.close);
+      await container.read(authStateChangesProvider.future);
+
+      final result = await container
+          .read(recipeControllerProvider.notifier)
+          .deleteRecipes(['r1']);
+
+      expect(result, isFalse);
+      final state = container.read(recipeControllerProvider);
+      expect(state.hasError, isTrue);
+      expect(state.error, '一括削除失敗');
+    });
+
+    test('未ログイン時は false を返しログインエラー状態に遷移する', () async {
+      final container = ProviderContainer(
+        retry: (_, _) => null,
+        overrides: [
+          authStateChangesProvider.overrideWith((ref) => Stream.value(null)),
+          recipeRepositoryProvider.overrideWithValue(_FakeRecipeRepository()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final authSub = container.listen(authStateChangesProvider, (_, _) {});
+      addTearDown(authSub.close);
+      await container.read(authStateChangesProvider.future);
+
+      final result = await container
+          .read(recipeControllerProvider.notifier)
+          .deleteRecipes(['r1']);
+
+      expect(result, isFalse);
+      final state = container.read(recipeControllerProvider);
+      expect(state.hasError, isTrue);
+      expect(state.error.toString(), contains('ログイン'));
+    });
   });
 }

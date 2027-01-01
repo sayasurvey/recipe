@@ -31,6 +31,12 @@ Widget _buildTestApp() {
           body: Center(child: Text('レシピ本取り込み画面')),
         ),
       ),
+      GoRoute(
+        path: AppRoutes.recipeUrlImport,
+        builder: (context, state) => const Scaffold(
+          body: Center(child: Text('URL取り込み画面')),
+        ),
+      ),
     ],
   );
 
@@ -38,7 +44,7 @@ Widget _buildTestApp() {
 }
 
 void main() {
-  testWidgets('ボトムシートに3つの登録方法が表示され、手動と写真・レシピ本が有効化されている', (tester) async {
+  testWidgets('ボトムシートに3つの登録方法が表示され、すべて有効化されている', (tester) async {
     await tester.pumpWidget(_buildTestApp());
     await tester.pumpAndSettle();
 
@@ -70,8 +76,21 @@ void main() {
     );
 
     expect(manualTile.enabled, isTrue);
-    expect(urlTile.enabled, isFalse);
+    expect(urlTile.enabled, isTrue);
     expect(photoTile.enabled, isTrue);
+  });
+
+  testWidgets('「URLから取り込み」をタップするとURL取り込み画面へ遷移する', (tester) async {
+    await tester.pumpWidget(_buildTestApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('開く'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('URLから取り込み'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('URL取り込み画面'), findsOneWidget);
   });
 
   testWidgets('「手動で入力」をタップすると新規登録画面へ遷移する', (tester) async {

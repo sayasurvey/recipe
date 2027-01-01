@@ -625,4 +625,94 @@ void main() {
       );
     });
   });
+
+  group('FirebaseRecipeAiService.extractRecipeFromWebContent', () {
+    final validPng = Uint8List.fromList([
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+      0x00, 0x00, 0x00, 0x0D,
+    ]);
+
+    test('空テキストを拒否する', () async {
+      final service = FirebaseRecipeAiService();
+      await expectLater(
+        service.extractRecipeFromWebContent(
+          sourceUrl: 'https://example.com',
+          contentText: '   ',
+        ),
+        throwsA(
+          isA<RecipeAiFailure>().having((e) => e.message, 'message', contains('空')),
+        ),
+      );
+    });
+
+    test('不正な参照画像を拒否する', () async {
+      final service = FirebaseRecipeAiService();
+      await expectLater(
+        service.extractRecipeFromWebContent(
+          sourceUrl: 'https://example.com',
+          contentText: 'カレーの作り方',
+          referencePhoto: RecipePhotoInput(bytes: Uint8List.fromList([1, 2, 3])),
+        ),
+        throwsA(isA<RecipeAiFailure>()),
+      );
+    });
+
+    test('空レスポンス時は RecipeAiFailure を投げる', () async {
+      final service = FirebaseRecipeAiService(
+        extractGenerateContent: (_) async => GenerateContentResponse([
+          Candidate(Content.model([TextPart('   ')]), null, null, null, null),
+        ], null),
+      );
+      await expectLater(
+        service.extractRecipeFromWebContent(
+          sourceUrl: 'https://example.com',
+          contentText: 'カレーの作り方',
+          referencePhoto: RecipePhotoInput(bytes: validPng, mimeType: 'image/png'),
+        ),
+        throwsA(isA<RecipeAiFailure>()),
+      );
+    });
+
+    test('正常応答を ExtractedRecipe として返す', () async {
+      final service = FirebaseRecipeAiService(
+        extractGenerateContent: (_) async => GenerateContentResponse([
+          Candidate(
+            Content.model([
+              TextPart(
+                '{"hasRecipe":true,"title":"野菜カレー","servings":2,'
+                '"ingredients":[{"name":"玉ねぎ","amount":"1個"}],'
+                '"steps":[{"instruction":"炒めて煮込む"}]}',
+              ),
+            ]),
+            null,
+            null,
+            null,
+            null,
+          ),
+        ], null),
+      );
+      final extracted = await service.extractRecipeFromWebContent(
+        sourceUrl: 'https://example.com/curry',
+        contentText: '玉ねぎ1個を炒めて煮込む',
+      );
+      expect(extracted.recipe.title, '野菜カレー');
+      expect(extracted.recipe.sourceType, RecipeSourceType.web);
+      expect(extracted.recipe.sourceUrl, 'https://example.com/curry');
+    });
+
+    test('タイムアウト時は timeout コードの RecipeAiFailure を投げる', () async {
+      final service = FirebaseRecipeAiService(
+        extractGenerateContent: (_) => Future.error(TimeoutException('timeout')),
+      );
+      await expectLater(
+        service.extractRecipeFromWebContent(
+          sourceUrl: 'https://example.com/curry',
+          contentText: '材料...',
+        ),
+        throwsA(
+          isA<RecipeAiFailure>().having((e) => e.code, 'code', 'timeout'),
+        ),
+      );
+    });
+  });
 }

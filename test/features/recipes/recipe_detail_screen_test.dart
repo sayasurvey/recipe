@@ -140,9 +140,15 @@ void main() {
     expect(find.byIcon(Icons.star_rounded), findsNWidgets(5));
     expect(find.text('4.5'), findsNothing);
     expect(find.text('Webサイト'), findsOneWidget);
+    expect(find.text('引用元'), findsOneWidget);
     expect(find.text('https://example.com/recipe/1'), findsOneWidget);
     expect(find.text('鶏むね肉'), findsOneWidget);
     expect(find.text('300g'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('鶏むね肉を切る'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('鶏むね肉を切る'), findsOneWidget);
     expect(find.text('繊維を断つ'), findsOneWidget);
     await tester.scrollUntilVisible(
@@ -286,5 +292,22 @@ void main() {
 
     expect(fakeRepo.deletedIds, ['r1']);
     expect(fakeStorage.deletedPaths, ['test_uid:users/test_uid/recipes/r1.jpg']);
+  });
+
+  testWidgets('Web出典レシピで引用元ラベルと SelectableText を表示する', (tester) async {
+    await tester.pumpWidget(
+      _buildDetailTestApp(recipeState: AsyncData(_sampleRecipe())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('引用元'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is SelectableText &&
+            (widget.data?.contains('https://example.com/recipe/1') ?? false),
+      ),
+      findsOneWidget,
+    );
   });
 }

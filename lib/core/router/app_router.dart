@@ -11,6 +11,7 @@ import 'package:recipe_pocket/features/recipes/presentation/book_recipe_import_s
 import 'package:recipe_pocket/features/recipes/presentation/recipe_detail_screen.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_form_screen.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
+import 'package:recipe_pocket/features/recipes/presentation/url_recipe_import_screen.dart';
 import 'package:recipe_pocket/features/settings/presentation/settings_screen.dart';
 
 /// アプリ内で使用するルートパス定数。
@@ -24,6 +25,7 @@ class AppRoutes {
   static const String settings = '/settings';
   static const String recipeCreate = '/recipes/new';
   static const String recipeBookImport = '/recipes/import/book';
+  static const String recipeUrlImport = '/recipes/import/url';
   static const String recipeDetail = '/recipes/:id';
   static const String recipeEdit = '/recipes/:id/edit';
 
@@ -182,6 +184,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.recipeBookImport,
         name: 'recipeBookImport',
         builder: (context, state) => const BookRecipeImportScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.recipeUrlImport,
+        name: 'recipeUrlImport',
+        builder: (context, state) => const UrlRecipeImportScreen(),
       ),
       GoRoute(
         path: AppRoutes.recipeDetail,

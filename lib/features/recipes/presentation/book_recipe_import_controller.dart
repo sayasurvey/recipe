@@ -2,57 +2,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
-import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_import_helpers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 
-/// 抽出済みレシピ1件分のプレビュー状態。
-class ExtractedCandidateState {
-  const ExtractedCandidateState({
-    required this.extracted,
-    this.selected = true,
-    this.thumbnail,
-    this.isGeneratingImage = false,
-    this.imageError,
-    this.savedRecipeId,
-  });
-
-  final ExtractedBookRecipe extracted;
-  final bool selected;
-  final GeneratedRecipeImage? thumbnail;
-  final bool isGeneratingImage;
-  final String? imageError;
-
-  /// 保存済みまたは「フォームで編集」経由で登録済みのレシピ ID（重複防止用）。
-  final String? savedRecipeId;
-
-  bool get isSaved => savedRecipeId != null && savedRecipeId!.isNotEmpty;
-
-  ExtractedCandidateState copyWith({
-    bool? selected,
-    Object? thumbnail = _unset,
-    bool? isGeneratingImage,
-    Object? imageError = _unset,
-    Object? savedRecipeId = _unset,
-  }) {
-    return ExtractedCandidateState(
-      extracted: extracted,
-      selected: selected ?? this.selected,
-      thumbnail: identical(thumbnail, _unset)
-          ? this.thumbnail
-          : thumbnail as GeneratedRecipeImage?,
-      isGeneratingImage: isGeneratingImage ?? this.isGeneratingImage,
-      imageError: identical(imageError, _unset)
-          ? this.imageError
-          : imageError as String?,
-      savedRecipeId: identical(savedRecipeId, _unset)
-          ? this.savedRecipeId
-          : savedRecipeId as String?,
-    );
-  }
-}
+export 'package:recipe_pocket/features/recipes/presentation/recipe_ai_import_helpers.dart'
+    show ExtractedCandidateState;
 
 const Object _unset = Object();
 
@@ -405,10 +362,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
             bookTitleHint: bookTitleHint,
             bookPageHint: bookPageHint,
           );
-      final uid = await resolveCurrentUid(ref);
-      if (uid != null) {
-        await ref.read(aiUsageTrackerProvider).recordExtractUsage(uid);
-      }
+      await recordExtractUsageBestEffort(ref);
       if (!ref.mounted) {
         return;
       }
@@ -491,10 +445,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
         prompt: generated.prompt,
       );
       if (recordUsage) {
-        final uid = await resolveCurrentUid(ref);
-        if (uid != null) {
-          await ref.read(aiUsageTrackerProvider).recordImageGenUsage(uid);
-        }
+        await recordImageGenUsageBestEffort(ref);
       }
       if (!ref.mounted) {
         return false;
@@ -601,12 +552,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       );
     } finally {
       if (successCount > 0) {
-        final uid = await resolveCurrentUid(ref);
-        if (uid != null) {
-          await ref
-              .read(aiUsageTrackerProvider)
-              .recordImageGenUsage(uid, count: successCount);
-        }
+        await recordImageGenUsageBestEffort(ref, count: successCount);
       }
       if (ref.mounted) {
         state = state.copyWith(isGeneratingAll: false, statusMessage: null);
@@ -720,21 +666,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
     state = state.copyWith(candidates: next);
   }
 
-  String? _checkMonthlyExtractLimit() {
-    final usage = ref.read(currentAppUserProvider).value?.monthlyAiUsage;
-    if (usage != null &&
-        usage.extractCount >= AiConfig.monthlyExtractSoftLimit) {
-      return AiConfig.extractSoftLimitWarning;
-    }
-    return null;
-  }
+  String? _checkMonthlyExtractLimit() => checkMonthlyExtractLimit(ref);
 
-  String? _checkMonthlyImageGenLimit() {
-    final usage = ref.read(currentAppUserProvider).value?.monthlyAiUsage;
-    if (usage != null &&
-        usage.imageGenCount >= AiConfig.monthlyImageGenSoftLimit) {
-      return AiConfig.imageGenSoftLimitWarning;
-    }
-    return null;
-  }
+  String? _checkMonthlyImageGenLimit() => checkMonthlyImageGenLimit(ref);
 }

@@ -56,9 +56,13 @@ class _AddRecipeSheetBody extends StatelessWidget {
           _AddMethodTile(
             icon: Icons.link_rounded,
             title: 'URLから取り込み',
-            subtitle: 'レシピサイトのURLからAIで自動抽出（Phase 3 予定）',
-            enabled: false,
-            badgeLabel: '準備中',
+            subtitle: 'クックパッド・楽天レシピ・クラシル・YouTube等から自動抽出',
+            enabled: true,
+            onTap: () {
+              final router = GoRouter.of(context);
+              Navigator.of(context).pop();
+              router.push(AppRoutes.recipeUrlImport);
+            },
           ),
           const SizedBox(height: 10),
           _AddMethodTile(
@@ -84,7 +88,6 @@ class _AddMethodTile extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.enabled,
-    this.badgeLabel,
     this.onTap,
   });
 
@@ -92,7 +95,6 @@ class _AddMethodTile extends StatelessWidget {
   final String title;
   final String subtitle;
   final bool enabled;
-  final String? badgeLabel;
   final VoidCallback? onTap;
 
   @override
@@ -130,22 +132,6 @@ class _AddMethodTile extends StatelessWidget {
                 ),
               ),
             ),
-            if (badgeLabel != null) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  badgeLabel!,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
           ],
         ),
         subtitle: Text(subtitle),

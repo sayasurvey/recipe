@@ -245,14 +245,19 @@ List<RecipeStep> _parseStepsList(dynamic raw, {String? logContext}) {
   return steps;
 }
 
-double _parseServings(dynamic rawServings) {
-  if (rawServings is num &&
+/// 人数の数値を検証し、無効値や範囲外の場合はデフォルト値を返す共通ヘルパー。
+double parseValidServingsNum(num? rawServings) {
+  if (rawServings != null &&
       rawServings.isFinite &&
       rawServings > 0 &&
       rawServings <= Recipe.maxServings) {
     return rawServings.toDouble();
   }
   return AiConfig.defaultRecipeServings;
+}
+
+double _parseServings(dynamic rawServings) {
+  return parseValidServingsNum(rawServings is num ? rawServings : null);
 }
 
 int? _parseCookingTime(dynamic rawCookingTime) {

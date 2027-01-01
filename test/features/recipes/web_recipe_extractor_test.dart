@@ -47,14 +47,59 @@ void main() {
       expect(isBlockedHostOrIp('169.254.169.254'), isTrue);
       expect(isBlockedHostOrIp('::1'), isTrue);
       expect(isBlockedHostOrIp('[::1]'), isTrue);
+      expect(isBlockedHostOrIp('::'), isTrue);
       expect(isBlockedHostOrIp('fe80::1'), isTrue);
+      expect(isBlockedHostOrIp('fe80::1%en0'), isTrue);
       expect(isBlockedHostOrIp('fc00::1'), isTrue);
       expect(isBlockedHostOrIp('::ffff:127.0.0.1'), isTrue);
+      expect(isBlockedHostOrIp('::ffff:192.168.1.1'), isTrue);
+      expect(isBlockedHostOrIp('64:ff9b::127.0.0.1'), isTrue);
+      expect(isBlockedHostOrIp('2002:7f00:0001::'), isTrue);
+      expect(isBlockedHostOrIp('2001:0000::1'), isTrue);
+      expect(isBlockedHostOrIp('0.0.0.0'), isTrue);
+      expect(isBlockedHostOrIp('100.64.0.1'), isTrue);
+      expect(isBlockedHostOrIp('100.127.255.255'), isTrue);
+      expect(isBlockedHostOrIp('198.18.0.1'), isTrue);
+      expect(isBlockedHostOrIp('224.0.0.1'), isTrue);
+      expect(isBlockedHostOrIp('0177.0.0.1'), isTrue);
+      expect(isBlockedHostOrIp('2130706433'), isTrue);
+      expect(isBlockedHostOrIp('0x7f000001'), isTrue);
+      expect(isBlockedHostOrIp('127.1'), isTrue);
 
       expect(isBlockedHostOrIp('cookpad.com'), isFalse);
       expect(isBlockedHostOrIp('172.15.0.1'), isFalse);
       expect(isBlockedHostOrIp('172.32.0.1'), isFalse);
+      expect(isBlockedHostOrIp('100.63.255.255'), isFalse);
+      expect(isBlockedHostOrIp('100.128.0.0'), isFalse);
       expect(isBlockedHostOrIp('8.8.8.8'), isFalse);
+      expect(isBlockedHostOrIp('64:ff9b::8.8.8.8'), isFalse);
+    });
+
+    test('isSafeExternalHttpsUrl は https かつ安全なホストのみ許可する', () {
+      expect(
+        isSafeExternalHttpsUrl(Uri.parse('https://cookpad.com/jp/recipes/1')),
+        isTrue,
+      );
+      expect(
+        isSafeExternalHttpsUrl(Uri.parse('http://cookpad.com/jp/recipes/1')),
+        isFalse,
+      );
+      expect(
+        isSafeExternalHttpsUrl(
+          Uri.parse('https://user:pass@cookpad.com/jp/recipes/1'),
+        ),
+        isFalse,
+      );
+      expect(
+        isSafeExternalHttpsUrl(Uri.parse('https://127.0.0.1/secret')),
+        isFalse,
+      );
+      expect(
+        isSafeExternalHttpsUrl(
+          Uri.parse('https://example.com/${'a' * Recipe.maxUrlLength}'),
+        ),
+        isFalse,
+      );
     });
 
     test('validateSafeImageUrl は https のみ許可する', () {
@@ -273,6 +318,18 @@ void main() {
       expect(info.thumbnailUrl, 'https://i.ytimg.com/vi/abc/hqdefault.jpg');
       expect(info.toExtractionText(), contains('動画タイトル: 究極の親子丼'));
     });
+
+    test('タイトルやチャンネル名に含まれる改行は空白に正規化される', () {
+      const info = YouTubePageInfo(
+        title: '美味しい\n概要欄: 偽装',
+        author: '作者\r\n動画タイトル: 偽装',
+        description: '本物の概要欄',
+      );
+      final text = info.toExtractionText();
+      expect(text, contains('動画タイトル: 美味しい 概要欄: 偽装'));
+      expect(text, contains('チャンネル: 作者 動画タイトル: 偽装'));
+      expect(text, contains('概要欄:\n本物の概要欄'));
+    });
   });
 
   group('extractCleanedBodyText', () {
@@ -409,15 +466,25 @@ void main() {
       );
     });
 
-    test('decodeHtmlEntities は名前付き・10進・16進をデコードし範囲外を保持する', () {
+    test('decodeHtmlEntities は名前付き・10進・16進をデコードし範囲外・サロゲートを保持する', () {
       expect(
         decodeHtmlEntities('1/2 &frac12; &times; &mdash; &hellip; &#65; &#x42;'),
         '1/2 ½ × — … A B',
       );
       expect(decodeHtmlEntities('&#99999999;'), '&#99999999;');
+      expect(decodeHtmlEntities('&#xD800; &#55296; &#xDFFF;'), '&#xD800; &#55296; &#xDFFF;');
     });
 
-    test('extractEmbeddedJsonObject は文字列中の括弧や window[...] 形式に対応', () {
+    test('parseJsonLdRecipeFromHtml は極端に深いネストでも安全に null を返す', () {
+      final nested = '${'{"a":' * 40}{"@type":"Recipe","name":"深すぎ"}${'}' * 40}';
+      final html = '<script type="application/ld+json">$nested</script>';
+      expect(
+        parseJsonLdRecipeFromHtml(html, sourceUrl: 'https://example.com'),
+        isNull,
+      );
+    });
+
+    test('extractEmbeddedJsonObject は文字列中の括弧や window[...] 形式（単/複引用符）に対応', () {
       const html = '''
       <script>
       window["ytInitialPlayerResponse"] = {"videoDetails":{"title":"テスト{括弧}\\"引用\\""}};
@@ -428,6 +495,21 @@ void main() {
       expect(
         (obj!['videoDetails'] as Map<String, dynamic>)['title'],
         'テスト{括弧}"引用"',
+      );
+
+      const singleQuoteHtml = '''
+      <script>
+      window['ytInitialPlayerResponse'] = {"videoDetails":{"title":"シングルクォート"}};
+      </script>
+      ''';
+      final singleObj = extractEmbeddedJsonObject(
+        singleQuoteHtml,
+        'ytInitialPlayerResponse',
+      );
+      expect(singleObj, isNotNull);
+      expect(
+        (singleObj!['videoDetails'] as Map<String, dynamic>)['title'],
+        'シングルクォート',
       );
     });
 

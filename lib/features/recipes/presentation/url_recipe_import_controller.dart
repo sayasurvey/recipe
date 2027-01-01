@@ -4,7 +4,6 @@ import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/data/web_recipe_extractor.dart';
-import 'package:recipe_pocket/features/recipes/presentation/book_recipe_import_controller.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_import_helpers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 
@@ -155,7 +154,15 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
       return;
     }
 
-    final site = detectRecipeSite(Uri.parse(normalizedUrl));
+    final parsedUri = Uri.parse(normalizedUrl);
+    if (parsedUri.scheme != 'https') {
+      state = state.copyWith(
+        errorMessage: '安全のため https:// のURLを入力してください。',
+      );
+      return;
+    }
+
+    final site = detectRecipeSite(parsedUri);
     // 再取得失敗時に古い結果と新しいエラーが混在しないよう、開始時点で抽出結果をクリアする
     state = state.copyWith(
       detectedSite: site,
@@ -293,6 +300,7 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
 
     try {
       var refImage = state.referenceImage;
+      String? fallbackWarning;
       if (state.useSiteImageForThumbnail &&
           refImage == null &&
           state.previewImageUrl != null) {
@@ -318,7 +326,16 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
             fileName: fetchedImage.fileName,
           );
           state = state.copyWith(referenceImage: refImage);
+        } else {
+          fallbackWarning = '元ページの画像を取得できなかったため、テキスト情報をもとに生成しました。';
         }
+      }
+
+      if (fallbackWarning != null) {
+        final combinedWarning = usageWarning == null
+            ? fallbackWarning
+            : '$usageWarning\n$fallbackWarning';
+        state = state.copyWith(warningMessage: combinedWarning);
       }
 
       final generated = await ref
@@ -449,25 +466,25 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
     }
   }
 
-  /// 「フォームで編集」画面で保存完了した場合に候補を登録済みに更新する。
-  void markCandidateSaved(String recipeId) {
+  /// 「フォームで編集」画面から戻った際に候補を登録済みに更新し、
+  /// 生成済みサムネイルがあれば対象レシピへ保存する。
+  ///
+  /// サムネイルの保存に失敗した場合もエラーメッセージを返しつつメモリを解放し、
+  /// 画面側で詳細画面からの再設定を案内する。
+  Future<String?> completeFormSave(String recipeId) async {
     final candidate = state.candidate;
     if (candidate == null) {
-      return;
+      return null;
     }
+    final thumbnail = candidate.thumbnail;
     state = state.copyWith(
       candidate: candidate.copyWith(
         selected: false,
         savedRecipeId: recipeId,
+        thumbnail: null,
       ),
     );
-  }
-
-  /// 「フォームで編集」から戻った際、生成済みサムネイルがあれば対象レシピへ保存する。
-  Future<String?> attachThumbnailToSavedRecipe(String recipeId) async {
-    final candidate = state.candidate;
-    final thumbnail = candidate?.thumbnail;
-    if (candidate == null || thumbnail == null) {
+    if (thumbnail == null) {
       return null;
     }
     state = state.copyWith(
@@ -481,17 +498,12 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
         mimeType: thumbnail.mimeType,
         prompt: thumbnail.prompt,
       );
-      if (ref.mounted) {
-        state = state.copyWith(
-          candidate: state.candidate?.copyWith(thumbnail: null),
-        );
-      }
       return null;
     } on RecipeFailure catch (e) {
       return e.message;
     } catch (e, st) {
       if (kDebugMode) {
-        debugPrint('attachThumbnailToSavedRecipe error: $e\n$st');
+        debugPrint('completeFormSave thumbnail error: $e\n$st');
       }
       return 'サムネイル画像の保存に失敗しました。';
     } finally {

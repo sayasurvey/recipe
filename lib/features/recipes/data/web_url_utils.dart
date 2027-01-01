@@ -70,6 +70,17 @@ bool _isValidExtractedUri(Uri uri, String raw) {
   return true;
 }
 
+/// ゾーン ID を含まない IPv4 / IPv6 アドレスをブロック対象か判定する。
+bool isBlockedIpAddress(InternetAddress ip) {
+  if (ip.type == InternetAddressType.IPv4) {
+    return _isBlockedIpv4(ip.rawAddress);
+  }
+  if (ip.type == InternetAddressType.IPv6) {
+    return _isBlockedIpv6(ip.rawAddress);
+  }
+  return true;
+}
+
 /// SSRF 対策として、ローカルホスト・プライベート IP・リンクローカル IP 等を拒否する。
 bool isBlockedHostOrIp(String rawHost) {
   var host = rawHost.trim().toLowerCase();
@@ -84,6 +95,11 @@ bool isBlockedHostOrIp(String rawHost) {
     return true;
   }
 
+  // ゾーン ID 付き IPv6（例: fe80::1%en0）は安全のため無条件で拒否する
+  if (host.contains('%')) {
+    return true;
+  }
+
   if (host == 'localhost' ||
       host.endsWith('.localhost') ||
       host.endsWith('.local') ||
@@ -92,16 +108,25 @@ bool isBlockedHostOrIp(String rawHost) {
   }
 
   final ip = InternetAddress.tryParse(host);
-  if (ip == null) {
+  if (ip != null) {
+    return isBlockedIpAddress(ip);
+  }
+
+  // 0177.0.0.1 / 0x7f000001 / 2130706433 / 127.1 等の非標準数値 IPv4 表記を拒否する
+  if (_looksLikeNonStandardNumericIpv4(host)) {
+    return true;
+  }
+
+  return false;
+}
+
+bool _looksLikeNonStandardNumericIpv4(String host) {
+  final parts = host.split('.');
+  if (parts.isEmpty || parts.length > 4) {
     return false;
   }
-  if (ip.type == InternetAddressType.IPv4) {
-    return _isBlockedIpv4(ip.rawAddress);
-  }
-  if (ip.type == InternetAddressType.IPv6) {
-    return _isBlockedIpv6(ip.rawAddress);
-  }
-  return true;
+  final numericPattern = RegExp(r'^(?:0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)$');
+  return parts.every((part) => numericPattern.hasMatch(part));
 }
 
 bool _isBlockedIpv4(List<int> bytes) {
@@ -150,6 +175,33 @@ bool _isBlockedIpv6(List<int> bytes) {
       bytes[11] == 0xFF;
   if (isIpv4Mapped) {
     return _isBlockedIpv4(bytes.sublist(12, 16));
+  }
+
+  // NAT64 (64:ff9b::/96)
+  final isNat64 =
+      bytes[0] == 0x00 &&
+      bytes[1] == 0x64 &&
+      bytes[2] == 0xFF &&
+      bytes[3] == 0x9B &&
+      bytes.sublist(4, 12).every((b) => b == 0);
+  if (isNat64) {
+    return _isBlockedIpv4(bytes.sublist(12, 16));
+  }
+
+  // 6to4 (2002::/16)
+  final is6to4 = bytes[0] == 0x20 && bytes[1] == 0x02;
+  if (is6to4) {
+    return _isBlockedIpv4(bytes.sublist(2, 6));
+  }
+
+  // Teredo (2001:0000::/32) はトンネリングアドレスのため安全側で拒否する
+  final isTeredo =
+      bytes[0] == 0x20 &&
+      bytes[1] == 0x01 &&
+      bytes[2] == 0x00 &&
+      bytes[3] == 0x00;
+  if (isTeredo) {
+    return true;
   }
 
   final b0 = bytes[0];

@@ -63,11 +63,18 @@ abstract interface class WebRecipeFetcher {
 /// コネクション再利用のため [HttpClient] インスタンスを保持する。
 /// 利用終了時は [close] を呼び出してリソースを解放する。
 class HttpWebRecipeFetcher implements WebRecipeFetcher {
-  HttpWebRecipeFetcher({HttpClient Function()? httpClientFactory})
-    : _httpClientFactory = httpClientFactory ?? HttpClient.new;
+  HttpWebRecipeFetcher({
+    HttpClient Function()? httpClientFactory,
+    Future<List<InternetAddress>> Function(String host)? hostLookup,
+  }) : _httpClientFactory = httpClientFactory ?? HttpClient.new,
+       _hostLookup = hostLookup ?? InternetAddress.lookup;
 
   final HttpClient Function() _httpClientFactory;
+  final Future<List<InternetAddress>> Function(String host) _hostLookup;
   HttpClient? _client;
+
+  /// Isolate 起動オーバーヘッドを避けるため、この文字数以上の HTML のみ別 Isolate で解析する。
+  static const int _isolateParseThresholdChars = 32 * 1024;
 
   static const String _userAgent =
       'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
@@ -102,7 +109,11 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
     }
 
     final uri = Uri.parse(normalizedUrl);
-    _assertSafeExternalUri(uri, isRedirect: false);
+    await _assertSafeExternalUri(
+      uri,
+      isRedirect: false,
+      timeout: AiConfig.webFetchTimeout,
+    );
     final site = detectRecipeSite(uri);
 
     if (site == SupportedRecipeSite.youtube) {
@@ -115,10 +126,12 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
       maxBytes: AiConfig.maxWebHtmlBytes,
     );
 
-    // 巨大 HTML による UI ジャンクを防ぐためバックグラウンド Isolate で解析する
-    final parsed = await Isolate.run(
-      () => _parseWebHtml(html, normalizedUrl: normalizedUrl, site: site),
-    );
+    // 巨大 HTML による UI ジャンクを防ぐため、閾値以上の場合のみバックグラウンド Isolate で解析する
+    final parsed = html.length >= _isolateParseThresholdChars
+        ? await Isolate.run(
+            () => _parseWebHtml(html, normalizedUrl: normalizedUrl, site: site),
+          )
+        : _parseWebHtml(html, normalizedUrl: normalizedUrl, site: site);
     if (parsed == null) {
       throw const WebRecipeExtractorFailure(
         'ページからテキストを取得できませんでした。別のURLをお試しください。',
@@ -150,9 +163,11 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
       timeout: AiConfig.webFetchTimeout,
       maxBytes: AiConfig.maxWebHtmlBytes,
     );
-    var info = await Isolate.run(
-      () => extractYouTubePageInfo(html, videoId: videoId),
-    );
+    var info = html.length >= _isolateParseThresholdChars
+        ? await Isolate.run(
+            () => extractYouTubePageInfo(html, videoId: videoId),
+          )
+        : extractYouTubePageInfo(html, videoId: videoId);
 
     // 概要欄やタイトルが取得できなかった場合は oEmbed で補完する
     if (info.title == null || info.author == null) {
@@ -261,7 +276,11 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
     return utf8.decode(bytes, allowMalformed: true);
   }
 
-  void _assertSafeExternalUri(Uri uri, {required bool isRedirect}) {
+  Future<void> _assertSafeExternalUri(
+    Uri uri, {
+    required bool isRedirect,
+    required Duration timeout,
+  }) async {
     if (uri.scheme != 'https') {
       throw WebRecipeExtractorFailure(
         isRedirect
@@ -278,6 +297,23 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
         code: isRedirect ? 'invalid_redirect' : 'blocked_host',
       );
     }
+
+    // DNS リバインディング対策: IP リテラルでない場合は解決先 IP をすべて検証する
+    var host = uri.host.trim().toLowerCase();
+    if (host.startsWith('[') && host.endsWith(']')) {
+      host = host.substring(1, host.length - 1);
+    }
+    if (InternetAddress.tryParse(host) == null) {
+      final addresses = await _hostLookup(host).timeout(timeout);
+      if (addresses.isEmpty || addresses.any(isBlockedIpAddress)) {
+        throw WebRecipeExtractorFailure(
+          isRedirect
+              ? '安全でないリダイレクト先が検出されたため取得を中断しました。'
+              : 'このURLにはアクセスできません。公開されているWebサイトのURLを入力してください。',
+          code: isRedirect ? 'invalid_redirect' : 'blocked_host',
+        );
+      }
+    }
   }
 
   Future<Uint8List> _getBytesWithRedirects(
@@ -291,7 +327,11 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
     try {
       var currentUri = initialUri;
       for (var hop = 0; hop <= AiConfig.maxWebRedirects; hop++) {
-        _assertSafeExternalUri(currentUri, isRedirect: hop > 0);
+        await _assertSafeExternalUri(
+          currentUri,
+          isRedirect: hop > 0,
+          timeout: timeout,
+        );
 
         final request = await client.getUrl(currentUri).timeout(timeout);
         request.followRedirects = false;
@@ -318,7 +358,14 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
               code: 'invalid_redirect',
             );
           }
-          currentUri = currentUri.resolve(location);
+          try {
+            currentUri = currentUri.resolve(location);
+          } on FormatException {
+            throw const WebRecipeExtractorFailure(
+              'ページのリダイレクト先を確認できませんでした。',
+              code: 'invalid_redirect',
+            );
+          }
           continue;
         }
 
@@ -426,16 +473,22 @@ FetchedWebRecipeData? _parseWebHtml(
     return null;
   }
 
+  final metaMap = extractMetaContents(html);
+  final description = truncateNullableText(
+    metaMap['og:description'] ?? metaMap['description'],
+    AiConfig.maxDescriptionLength,
+  );
+  final previewImageUrl = validateSafeImageUrl(
+    metaMap['og:image'] ?? metaMap['twitter:image'],
+  );
+  final pageTitle = metaMap['og:title'] ?? extractHtmlTitle(html);
+
   return FetchedWebRecipeData(
     sourceUrl: normalizedUrl,
     site: site,
-    description: truncateNullableText(
-      extractMetaContent(html, propertyOrName: 'og:description') ??
-          extractMetaContent(html, propertyOrName: 'description'),
-      AiConfig.maxDescriptionLength,
-    ),
-    previewImageUrl: extractPreviewImageUrlFromHtml(html),
+    description: description,
+    previewImageUrl: previewImageUrl,
     cleanedText: cleanedText,
-    pageTitle: extractHtmlTitle(html),
+    pageTitle: pageTitle,
   );
 }

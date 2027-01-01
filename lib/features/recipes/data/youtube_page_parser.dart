@@ -21,10 +21,11 @@ class YouTubePageInfo {
   String toExtractionText() {
     final buffer = StringBuffer();
     if (title != null) {
-      buffer.writeln('動画タイトル: $title');
+      // ラベル偽装を防ぐため、単一行フィールド内の改行は空白に正規化する
+      buffer.writeln('動画タイトル: ${_collapseLineBreaks(title!)}');
     }
     if (author != null) {
-      buffer.writeln('チャンネル: $author');
+      buffer.writeln('チャンネル: ${_collapseLineBreaks(author!)}');
     }
     if (description != null) {
       buffer
@@ -36,6 +37,10 @@ class YouTubePageInfo {
       AiConfig.maxWebContentChars,
     );
   }
+}
+
+String _collapseLineBreaks(String value) {
+  return value.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
 }
 
 YouTubePageInfo extractYouTubePageInfo(String html, {String? videoId}) {
@@ -66,11 +71,12 @@ YouTubePageInfo extractYouTubePageInfo(String html, {String? videoId}) {
     }
   }
 
-  title ??= extractMetaContent(html, propertyOrName: 'og:title');
-  description ??=
-      extractMetaContent(html, propertyOrName: 'og:description') ??
-      extractMetaContent(html, propertyOrName: 'description');
-  thumbnailUrl ??= extractPreviewImageUrlFromHtml(html);
+  final metaMap = extractMetaContents(html);
+  title ??= metaMap['og:title'];
+  description ??= metaMap['og:description'] ?? metaMap['description'];
+  thumbnailUrl ??= validateSafeImageUrl(
+    metaMap['og:image'] ?? metaMap['twitter:image'],
+  );
   if (thumbnailUrl == null && videoId != null) {
     thumbnailUrl = 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
   }
@@ -83,10 +89,11 @@ YouTubePageInfo extractYouTubePageInfo(String html, {String? videoId}) {
   );
 }
 
-/// HTML 内の `var <marker> = {...}` 形式の埋め込み JSON オブジェクトを括弧対応で抽出する。
+/// HTML 内の `var <marker> = {...}` や `window["..."] = {...}` / `window['...'] = {...}` 形式の
+/// 埋め込み JSON オブジェクトを括弧対応で抽出する。
 Map<String, dynamic>? extractEmbeddedJsonObject(String html, String marker) {
   final pattern = RegExp(
-    '(?:var\\s+|window\\[")?${RegExp.escape(marker)}(?:"\\])?\\s*=\\s*\\{',
+    '''(?:var\\s+|window\\[["'])?${RegExp.escape(marker)}(?:["']\\])?\\s*=\\s*\\{''',
   );
   final match = pattern.firstMatch(html);
   if (match == null) {

@@ -108,8 +108,7 @@ class _UrlRecipeImportScreenState extends ConsumerState<UrlRecipeImportScreen> {
     }
     if (savedId is String && savedId.isNotEmpty) {
       final controller = ref.read(urlRecipeImportControllerProvider.notifier);
-      controller.markCandidateSaved(savedId);
-      final thumbError = await controller.attachThumbnailToSavedRecipe(savedId);
+      final thumbError = await controller.completeFormSave(savedId);
       if (thumbError != null && mounted) {
         _showSnackBar('レシピを登録しましたが、$thumbError レシピ詳細画面からサムネを設定できます。');
       }

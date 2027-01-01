@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
-import 'package:recipe_pocket/features/recipes/presentation/book_recipe_import_controller.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_import_helpers.dart';
 
 /// レシピ本写真の追加・プレビュー・削除セクション。
 class BookPhotoSelectionSection extends StatelessWidget {

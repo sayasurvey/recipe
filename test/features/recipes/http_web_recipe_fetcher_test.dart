@@ -145,6 +145,20 @@ class _FakeHttpClient extends Fake implements HttpClient {
   }
 }
 
+Future<List<InternetAddress>> _publicHostLookup(String host) async => [
+  InternetAddress('93.184.216.34'),
+];
+
+HttpWebRecipeFetcher _createFetcher(
+  _FakeHttpClient client, {
+  Future<List<InternetAddress>> Function(String host)? hostLookup,
+}) {
+  return HttpWebRecipeFetcher(
+    httpClientFactory: () => client,
+    hostLookup: hostLookup ?? _publicHostLookup,
+  );
+}
+
 void main() {
   group('HttpWebRecipeFetcher', () {
     test('301/302 相対リダイレクトを追従して HTML を取得する', () async {
@@ -162,7 +176,7 @@ void main() {
         );
       });
 
-      final fetcher = HttpWebRecipeFetcher(httpClientFactory: () => client);
+      final fetcher = _createFetcher(client);
       final data = await fetcher.fetchRecipePage('https://example.com/old');
 
       expect(client.requestedUris, hasLength(2));
@@ -179,7 +193,7 @@ void main() {
           location: '/loop',
         ),
       );
-      final fetcher = HttpWebRecipeFetcher(httpClientFactory: () => client);
+      final fetcher = _createFetcher(client);
 
       await expectLater(
         fetcher.fetchRecipePage('https://example.com/start'),
@@ -207,7 +221,7 @@ void main() {
           location: 'http://example.com/plain',
         );
       });
-      final fetcher = HttpWebRecipeFetcher(httpClientFactory: () => client);
+      final fetcher = _createFetcher(client);
 
       await expectLater(
         fetcher.fetchRecipePage('http://example.com/recipe'),
@@ -292,7 +306,7 @@ void main() {
         final client = _FakeHttpClient(
           (_) async => _FakeHttpClientResponse(statusCode: status),
         );
-        final fetcher = HttpWebRecipeFetcher(httpClientFactory: () => client);
+        final fetcher = _createFetcher(client);
         await expectLater(
           fetcher.fetchRecipePage('https://example.com/r/$status'),
           throwsA(
@@ -314,7 +328,7 @@ void main() {
       ];
       for (final (error, expectedCode) in cases) {
         final client = _FakeHttpClient((_) async => throw error);
-        final fetcher = HttpWebRecipeFetcher(httpClientFactory: () => client);
+        final fetcher = _createFetcher(client);
         await expectLater(
           fetcher.fetchRecipePage('https://example.com/error'),
           throwsA(
@@ -335,7 +349,7 @@ void main() {
         bodyBytes: [1, 2, 3],
       );
       final client = _FakeHttpClient((_) async => response);
-      final fetcher = HttpWebRecipeFetcher(httpClientFactory: () => client);
+      final fetcher = _createFetcher(client);
 
       await expectLater(
         fetcher.fetchRecipePage('https://example.com/file.pdf'),
@@ -357,7 +371,7 @@ void main() {
         contentLength: AiConfig.maxWebHtmlBytes + 1,
       );
       final client = _FakeHttpClient((_) async => response);
-      final fetcher = HttpWebRecipeFetcher(httpClientFactory: () => client);
+      final fetcher = _createFetcher(client);
 
       await expectLater(
         fetcher.fetchRecipePage('https://example.com/huge'),
@@ -381,7 +395,7 @@ void main() {
         chunks: [chunk, chunk],
       );
       final client = _FakeHttpClient((_) async => response);
-      final fetcher = HttpWebRecipeFetcher(httpClientFactory: () => client);
+      final fetcher = _createFetcher(client);
 
       await expectLater(
         fetcher.fetchRecipePage('https://example.com/stream-huge'),
@@ -403,7 +417,7 @@ void main() {
           bodyBytes: _tinyPngBytes,
         ),
       );
-      final okFetcher = HttpWebRecipeFetcher(httpClientFactory: () => okClient);
+      final okFetcher = _createFetcher(okClient);
       final image = await okFetcher.fetchReferenceImage(
         'https://img.example.com/dish.png',
       );
@@ -426,9 +440,9 @@ void main() {
         ),
       );
       expect(
-        await HttpWebRecipeFetcher(
-          httpClientFactory: () => pdfClient,
-        ).fetchReferenceImage('https://img.example.com/not-image'),
+        await _createFetcher(pdfClient).fetchReferenceImage(
+          'https://img.example.com/not-image',
+        ),
         isNull,
       );
 
@@ -441,9 +455,9 @@ void main() {
         ),
       );
       expect(
-        await HttpWebRecipeFetcher(
-          httpClientFactory: () => fakeImgClient,
-        ).fetchReferenceImage('https://img.example.com/fake.png'),
+        await _createFetcher(fakeImgClient).fetchReferenceImage(
+          'https://img.example.com/fake.png',
+        ),
         isNull,
       );
 
@@ -456,11 +470,99 @@ void main() {
         ),
       );
       expect(
-        await HttpWebRecipeFetcher(
-          httpClientFactory: () => emptyClient,
-        ).fetchReferenceImage('https://img.example.com/empty.png'),
+        await _createFetcher(emptyClient).fetchReferenceImage(
+          'https://img.example.com/empty.png',
+        ),
         isNull,
       );
+
+      // サイズ超過は拒否
+      final tooLargeClient = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'image/png',
+          contentLength: AiConfig.maxUploadImageBytes,
+        ),
+      );
+      expect(
+        await _createFetcher(tooLargeClient).fetchReferenceImage(
+          'https://img.example.com/huge.png',
+        ),
+        isNull,
+      );
+
+      // リダイレクト先がプライベート IP の場合は拒否
+      final ssrfRedirectClient = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.found,
+          location: 'https://192.168.1.1/secret.png',
+        ),
+      );
+      expect(
+        await _createFetcher(ssrfRedirectClient).fetchReferenceImage(
+          'https://img.example.com/redirect.png',
+        ),
+        isNull,
+      );
+    });
+
+    test('DNS 解決でプライベート IP が返るドメインを拒否する', () async {
+      final client = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html',
+          bodyBytes: utf8.encode('<p>secret</p>'),
+        ),
+      );
+      final fetcher = _createFetcher(
+        client,
+        hostLookup: (_) async => [InternetAddress('10.0.0.5')],
+      );
+      await expectLater(
+        fetcher.fetchRecipePage('https://rebind.example.com/secret'),
+        throwsA(
+          isA<WebRecipeExtractorFailure>().having(
+            (e) => e.code,
+            'code',
+            'blocked_host',
+          ),
+        ),
+      );
+      expect(client.requestedUris, isEmpty);
+    });
+
+    test('リダイレクト応答の Location が欠損・空・不正 URI の場合は invalid_redirect を投げる', () async {
+      for (final location in [null, '', 'https://[::invalid']) {
+        final client = _FakeHttpClient(
+          (_) async => _FakeHttpClientResponse(
+            statusCode: HttpStatus.found,
+            location: location,
+          ),
+        );
+        final fetcher = _createFetcher(client);
+        await expectLater(
+          fetcher.fetchRecipePage('https://example.com/bad-redirect'),
+          throwsA(
+            isA<WebRecipeExtractorFailure>().having(
+              (e) => e.code,
+              'code',
+              'invalid_redirect',
+            ),
+          ),
+        );
+      }
+    });
+
+    test('Content-Type ヘッダー未指定でも本文を取得できる', () async {
+      final client = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          bodyBytes: utf8.encode('<html><body><p>味噌汁</p></body></html>'),
+        ),
+      );
+      final fetcher = _createFetcher(client);
+      final data = await fetcher.fetchRecipePage('https://example.com/no-ct');
+      expect(data.cleanedText, contains('味噌汁'));
     });
 
     test('YouTube ページでタイトル欠損時に oEmbed へフォールバックする', () async {
@@ -485,7 +587,7 @@ void main() {
         );
       });
 
-      final fetcher = HttpWebRecipeFetcher(httpClientFactory: () => client);
+      final fetcher = _createFetcher(client);
       final data = await fetcher.fetchRecipePage(
         'https://www.youtube.com/watch?v=AbCdEf12345',
       );
@@ -512,6 +614,7 @@ void main() {
           createCount++;
           return client;
         },
+        hostLookup: _publicHostLookup,
       );
       await fetcher.fetchRecipePage('https://example.com/1');
       await fetcher.fetchRecipePage('https://example.com/2');

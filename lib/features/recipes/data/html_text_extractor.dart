@@ -4,14 +4,16 @@ import 'package:recipe_pocket/features/recipes/data/web_url_utils.dart';
 
 /// HTML から `<title>` または `og:title` を抽出する。
 String? extractHtmlTitle(String html) {
-  final ogTitle = extractMetaContent(html, propertyOrName: 'og:title');
+  final metaMap = extractMetaContents(html);
+  final ogTitle = metaMap['og:title'];
   if (ogTitle != null) {
     return ogTitle;
   }
+  final scope = _extractHeadScope(html);
   final match = RegExp(
     r'<title\b[^>]*>([\s\S]*?)</title>',
     caseSensitive: false,
-  ).firstMatch(html);
+  ).firstMatch(scope);
   if (match == null) {
     return null;
   }
@@ -20,15 +22,68 @@ String? extractHtmlTitle(String html) {
 
 /// HTML からプレビュー画像 URL（`og:image` / `twitter:image`）を抽出する。
 String? extractPreviewImageUrlFromHtml(String html) {
-  final ogImage = extractMetaContent(html, propertyOrName: 'og:image');
+  final metaMap = extractMetaContents(html);
+  final ogImage = metaMap['og:image'];
   if (ogImage != null) {
     final valid = validateSafeImageUrl(ogImage);
     if (valid != null) {
       return valid;
     }
   }
-  final twitterImage = extractMetaContent(html, propertyOrName: 'twitter:image');
+  final twitterImage = metaMap['twitter:image'];
   return validateSafeImageUrl(twitterImage);
+}
+
+/// HTML の `<head>...</head>` 範囲を返す。見つからない場合は先頭 64KB に制限する。
+String _extractHeadScope(String html) {
+  final headMatch = RegExp(
+    r'<head\b[^>]*>([\s\S]*?)</head>',
+    caseSensitive: false,
+  ).firstMatch(html);
+  if (headMatch != null) {
+    return headMatch.group(1)!;
+  }
+  const fallbackHeadLimit = 64 * 1024;
+  return html.length <= fallbackHeadLimit
+      ? html
+      : html.substring(0, fallbackHeadLimit);
+}
+
+final RegExp _metaTagRegex = RegExp(r'<meta\b[^>]*>', caseSensitive: false);
+final RegExp _metaAttrRegex = RegExp(
+  r'''\b(property|name|content)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))''',
+  caseSensitive: false,
+);
+
+/// `<head>` 範囲内の `<meta>` タグを 1 パスで走査し、小文字化した key -> content の Map を返す。
+Map<String, String> extractMetaContents(String html) {
+  final scope = _extractHeadScope(html);
+  final result = <String, String>{};
+  for (final tagMatch in _metaTagRegex.allMatches(scope)) {
+    final tag = tagMatch.group(0)!;
+    String? key;
+    String? content;
+    for (final attrMatch in _metaAttrRegex.allMatches(tag)) {
+      final attrName = attrMatch.group(1)!.toLowerCase();
+      final attrValue =
+          attrMatch.group(2) ?? attrMatch.group(3) ?? attrMatch.group(4) ?? '';
+      if (attrName == 'content') {
+        content = attrValue;
+      } else {
+        key = attrValue.trim().toLowerCase();
+      }
+    }
+    if (key != null &&
+        key.isNotEmpty &&
+        content != null &&
+        !result.containsKey(key)) {
+      final decoded = nullableTrimmedText(decodeHtmlEntities(content));
+      if (decoded != null) {
+        result[key] = decoded;
+      }
+    }
+  }
+  return result;
 }
 
 /// `<meta property="..." content="...">` または `<meta name="..." content="...">` の content を取得する。
@@ -36,27 +91,7 @@ String? extractMetaContent(
   String html, {
   required String propertyOrName,
 }) {
-  final escaped = RegExp.escape(propertyOrName);
-  final patterns = [
-    RegExp(
-      '''<meta\\b[^>]*?(?:property|name)\\s*=\\s*["']$escaped["'][^>]*?content\\s*=\\s*["']([^"']*)["'][^>]*>''',
-      caseSensitive: false,
-    ),
-    RegExp(
-      '''<meta\\b[^>]*?content\\s*=\\s*["']([^"']*)["'][^>]*?(?:property|name)\\s*=\\s*["']$escaped["'][^>]*>''',
-      caseSensitive: false,
-    ),
-  ];
-  for (final pattern in patterns) {
-    final match = pattern.firstMatch(html);
-    if (match != null) {
-      final value = nullableTrimmedText(decodeHtmlEntities(match.group(1)!));
-      if (value != null) {
-        return value;
-      }
-    }
-  }
-  return null;
+  return extractMetaContents(html)[propertyOrName.trim().toLowerCase()];
 }
 
 const Set<String> _ignoredHtmlTags = {
@@ -99,10 +134,15 @@ String extractCleanedBodyText(
 }) {
   final buffer = StringBuffer();
   final len = html.length;
+  // 不要なメモリ割り当てを避けるため、必要文字数（maxChars の2倍）を集めた時点で打ち切る
+  final softLimit = maxChars * 2;
   var i = 0;
   String? skippingTag;
 
   while (i < len) {
+    if (skippingTag == null && buffer.length >= softLimit) {
+      break;
+    }
     final lt = html.indexOf('<', i);
     if (lt == -1) {
       if (skippingTag == null) {
@@ -225,18 +265,18 @@ String decodeHtmlEntities(String input) {
       final dec = m.group(1);
       if (dec != null) {
         final code = int.tryParse(dec);
-        if (code == null || code <= 0 || code > 0x10FFFF) {
+        if (!_isValidUnicodeScalarValue(code)) {
           return m.group(0)!;
         }
-        return String.fromCharCode(code);
+        return String.fromCharCode(code!);
       }
       final hex = m.group(2);
       if (hex != null) {
         final code = int.tryParse(hex, radix: 16);
-        if (code == null || code <= 0 || code > 0x10FFFF) {
+        if (!_isValidUnicodeScalarValue(code)) {
           return m.group(0)!;
         }
-        return String.fromCharCode(code);
+        return String.fromCharCode(code!);
       }
       final named = m.group(3);
       if (named != null) {
@@ -248,4 +288,15 @@ String decodeHtmlEntities(String input) {
       return m.group(0)!;
     },
   );
+}
+
+bool _isValidUnicodeScalarValue(int? code) {
+  if (code == null || code <= 0 || code > 0x10FFFF) {
+    return false;
+  }
+  // 孤立サロゲート（0xD800..0xDFFF）は除外する
+  if (code >= 0xD800 && code <= 0xDFFF) {
+    return false;
+  }
+  return true;
 }

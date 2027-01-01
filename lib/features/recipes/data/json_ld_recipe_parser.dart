@@ -63,21 +63,26 @@ dynamic tryDecodeJsonWithEntities(String raw) {
   }
 }
 
-Map<String, dynamic>? _findRecipeJsonLdNode(dynamic node) {
+const int _maxJsonLdDepth = 16;
+
+Map<String, dynamic>? _findRecipeJsonLdNode(dynamic node, {int depth = 0}) {
+  if (depth > _maxJsonLdDepth) {
+    return null;
+  }
   if (node is Map<String, dynamic>) {
     if (_isRecipeType(node['@type'])) {
       return node;
     }
     final graph = node['@graph'];
     if (graph != null) {
-      final found = _findRecipeJsonLdNode(graph);
+      final found = _findRecipeJsonLdNode(graph, depth: depth + 1);
       if (found != null) {
         return found;
       }
     }
     for (final value in node.values) {
       if (value is List || value is Map<String, dynamic>) {
-        final found = _findRecipeJsonLdNode(value);
+        final found = _findRecipeJsonLdNode(value, depth: depth + 1);
         if (found != null) {
           return found;
         }
@@ -85,7 +90,7 @@ Map<String, dynamic>? _findRecipeJsonLdNode(dynamic node) {
     }
   } else if (node is List) {
     for (final item in node) {
-      final found = _findRecipeJsonLdNode(item);
+      final found = _findRecipeJsonLdNode(item, depth: depth + 1);
       if (found != null) {
         return found;
       }
@@ -323,10 +328,7 @@ int? parseIso8601DurationMinutes(String? raw) {
 double parseServingsValue(dynamic rawYield) {
   String? text;
   if (rawYield is num) {
-    if (rawYield.isFinite && rawYield > 0 && rawYield <= Recipe.maxServings) {
-      return rawYield.toDouble();
-    }
-    return AiConfig.defaultRecipeServings;
+    return parseValidServingsNum(rawYield);
   }
   if (rawYield is String) {
     text = rawYield;
@@ -342,13 +344,7 @@ double parseServingsValue(dynamic rawYield) {
     return AiConfig.defaultRecipeServings;
   }
   final parsed = double.tryParse(match.group(1)!);
-  if (parsed == null ||
-      !parsed.isFinite ||
-      parsed <= 0 ||
-      parsed > Recipe.maxServings) {
-    return AiConfig.defaultRecipeServings;
-  }
-  return parsed;
+  return parseValidServingsNum(parsed);
 }
 
 String _normalizeFullWidthDigits(String input) {

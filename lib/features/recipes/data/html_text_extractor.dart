@@ -2,6 +2,19 @@ import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_parser.dart';
 import 'package:recipe_pocket/features/recipes/data/web_url_utils.dart';
 
+final RegExp _titleTagRegex = RegExp(
+  r'<title\b[^>]*>([\s\S]*?)</title>',
+  caseSensitive: false,
+);
+final RegExp _headTagRegex = RegExp(
+  r'<head\b[^>]*>([\s\S]*?)</head>',
+  caseSensitive: false,
+);
+final RegExp _whitespaceRunRegex = RegExp(r'[ \t\r\f\v]+');
+final RegExp _htmlEntityRegex = RegExp(
+  r'&(?:#(\d+)|#x([0-9a-fA-F]+)|([A-Za-z][A-Za-z0-9]*));',
+);
+
 /// HTML から `<title>` または `og:title` を抽出する。
 ///
 /// 既に [extractMetaContents] を呼び出し済みの場合は [metaMap] を渡して重複走査を避ける。
@@ -12,10 +25,7 @@ String? extractHtmlTitle(String html, {Map<String, String>? metaMap}) {
     return ogTitle;
   }
   final scope = _extractHeadScope(html);
-  final match = RegExp(
-    r'<title\b[^>]*>([\s\S]*?)</title>',
-    caseSensitive: false,
-  ).firstMatch(scope);
+  final match = _titleTagRegex.firstMatch(scope);
   if (match == null) {
     return null;
   }
@@ -41,19 +51,17 @@ String? extractPreviewImageUrlFromHtml(
   return validateSafeImageUrl(twitterImage);
 }
 
-/// HTML の `<head>...</head>` 範囲を返す。見つからない場合は先頭 64KB に制限する。
+/// HTML の `<head>...</head>` 範囲を返す。巨大 HTML や未終了タグに備えて先頭 64KB を上限に走査する。
 String _extractHeadScope(String html) {
-  final headMatch = RegExp(
-    r'<head\b[^>]*>([\s\S]*?)</head>',
-    caseSensitive: false,
-  ).firstMatch(html);
+  const fallbackHeadLimit = 64 * 1024;
+  final searchScope = html.length <= fallbackHeadLimit
+      ? html
+      : html.substring(0, fallbackHeadLimit);
+  final headMatch = _headTagRegex.firstMatch(searchScope);
   if (headMatch != null) {
     return headMatch.group(1)!;
   }
-  const fallbackHeadLimit = 64 * 1024;
-  return html.length <= fallbackHeadLimit
-      ? html
-      : html.substring(0, fallbackHeadLimit);
+  return searchScope;
 }
 
 final RegExp _metaTagRegex = RegExp(r'<meta\b[^>]*>', caseSensitive: false);
@@ -223,7 +231,7 @@ String extractCleanedBodyText(
   final decoded = decodeHtmlEntities(buffer.toString());
   final lines = decoded
       .split('\n')
-      .map((line) => line.replaceAll(RegExp(r'[ \t\r\f\v]+'), ' ').trim())
+      .map((line) => line.replaceAll(_whitespaceRunRegex, ' ').trim())
       .where((line) => line.isNotEmpty)
       .toList(growable: false);
 
@@ -267,7 +275,7 @@ String decodeHtmlEntities(String input) {
     return input;
   }
   return input.replaceAllMapped(
-    RegExp(r'&(?:#(\d+)|#x([0-9a-fA-F]+)|([A-Za-z][A-Za-z0-9]*));'),
+    _htmlEntityRegex,
     (m) {
       final dec = m.group(1);
       if (dec != null) {

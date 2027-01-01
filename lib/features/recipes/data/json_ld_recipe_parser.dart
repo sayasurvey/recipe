@@ -19,17 +19,32 @@ class JsonLdRecipeResult {
   final String? previewImageUrl;
 }
 
+final RegExp _jsonLdScriptRegex = RegExp(
+  r'''<script\b[^>]*\btype\s*=\s*(?:"application/ld\+json(?:\s*;[^"]*)?"|'application/ld\+json(?:\s*;[^']*)?'|application/ld\+json(?:\s*;[^\s>]*)?)[^>]*>([\s\S]*?)</script>''',
+  caseSensitive: false,
+);
+final RegExp _whitespaceRegex = RegExp(r'\s+');
+final RegExp _spaceSplitRegex = RegExp(r'^(.+?)\s+([^\s]+)$');
+final RegExp _colonSplitRegex = RegExp(r'^(.+?)\s*[:：]\s*(.+)$');
+final RegExp _amountHintRegex = RegExp(
+  r'([0-9０-９½⅓¼⅔¾]|大さじ|小さじ|適量|少々|お好み|各|適宜|ひとつまみ|カップ|本|個|枚|片|株|丁|袋|缶|パック|束|かけ|合|滴|cc|ml|mL|g|kg|L)',
+);
+final RegExp _lineSplitRegex = RegExp(r'\r?\n+');
+final RegExp _isoDurationRegex = RegExp(
+  r'^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$',
+  caseSensitive: false,
+);
+final RegExp _firstNumberRegex = RegExp(r'(\d+(?:\.\d+)?)');
+final RegExp _fullWidthDigitRegex = RegExp(r'[０-９．]');
+final RegExp _brTagRegex = RegExp(r'<br\s*/?>', caseSensitive: false);
+final RegExp _htmlTagRegex = RegExp(r'<[^>]+>');
+
 /// HTML 内の JSON-LD (`schema.org/Recipe`) を解析して [JsonLdRecipeResult] を返す。
 JsonLdRecipeResult? parseJsonLdRecipeFromHtml(
   String html, {
   required String sourceUrl,
 }) {
-  final scriptRegex = RegExp(
-    r'''<script\b[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>([\s\S]*?)</script>''',
-    caseSensitive: false,
-  );
-
-  for (final match in scriptRegex.allMatches(html)) {
+  for (final match in _jsonLdScriptRegex.allMatches(html)) {
     final rawContent = match.group(1)?.trim();
     if (rawContent == null || rawContent.isEmpty) {
       continue;
@@ -188,9 +203,9 @@ List<Ingredient> _parseJsonLdIngredients(dynamic raw) {
 
 /// `"鶏もも肉 300g"` や `"塩・こしょう 少々"` のような1行文字列を材料名と分量に緩やかに分割する。
 ({String name, String amount}) _splitIngredientNameAndAmount(String text) {
-  final normalized = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final normalized = text.replaceAll(_whitespaceRegex, ' ').trim();
   // 全角/半角スペースで区切られている場合は末尾トークンを分量候補として扱う
-  final spaceMatch = RegExp(r'^(.+?)\s+([^\s]+)$').firstMatch(normalized);
+  final spaceMatch = _spaceSplitRegex.firstMatch(normalized);
   if (spaceMatch != null) {
     final candidateName = spaceMatch.group(1)!.trim();
     final candidateAmount = spaceMatch.group(2)!.trim();
@@ -199,7 +214,7 @@ List<Ingredient> _parseJsonLdIngredients(dynamic raw) {
     }
   }
   // 「鶏肉：200g」のようなコロン区切り
-  final colonMatch = RegExp(r'^(.+?)\s*[:：]\s*(.+)$').firstMatch(normalized);
+  final colonMatch = _colonSplitRegex.firstMatch(normalized);
   if (colonMatch != null) {
     final name = colonMatch.group(1)!.trim();
     final amount = colonMatch.group(2)!.trim();
@@ -211,9 +226,7 @@ List<Ingredient> _parseJsonLdIngredients(dynamic raw) {
 }
 
 bool _looksLikeAmount(String token) {
-  return RegExp(
-    r'([0-9０-９½⅓¼⅔¾]|大さじ|小さじ|適量|少々|お好み|各|適宜|ひとつまみ|カップ|本|個|枚|片|株|丁|袋|缶|パック|束|かけ|合|滴|cc|ml|mL|g|kg|L)',
-  ).hasMatch(token);
+  return _amountHintRegex.hasMatch(token);
 }
 
 List<RecipeStep> _parseJsonLdInstructions(dynamic raw) {
@@ -246,7 +259,7 @@ List<RecipeStep> _parseJsonLdInstructions(dynamic raw) {
     if (node is String) {
       // 改行区切りの複数ステップに対応
       final lines = node
-          .split(RegExp(r'\r?\n+'))
+          .split(_lineSplitRegex)
           .map((e) => e.trim())
           .where((e) => e.isNotEmpty);
       for (final line in lines) {
@@ -302,10 +315,7 @@ int? parseIso8601DurationMinutes(String? raw) {
   if (raw == null || raw.trim().isEmpty) {
     return null;
   }
-  final match = RegExp(
-    r'^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$',
-    caseSensitive: false,
-  ).firstMatch(raw.trim());
+  final match = _isoDurationRegex.firstMatch(raw.trim());
   if (match == null) {
     return null;
   }
@@ -339,7 +349,7 @@ double parseServingsValue(dynamic rawYield) {
     return AiConfig.defaultRecipeServings;
   }
   final normalized = _normalizeFullWidthDigits(text);
-  final match = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(normalized);
+  final match = _firstNumberRegex.firstMatch(normalized);
   if (match == null) {
     return AiConfig.defaultRecipeServings;
   }
@@ -348,7 +358,7 @@ double parseServingsValue(dynamic rawYield) {
 }
 
 String _normalizeFullWidthDigits(String input) {
-  return input.replaceAllMapped(RegExp(r'[０-９．]'), (m) {
+  return input.replaceAllMapped(_fullWidthDigitRegex, (m) {
     final code = m.group(0)!.codeUnitAt(0);
     if (code == 0xFF0E) {
       return '.';
@@ -395,8 +405,8 @@ String? _cleanJsonLdText(String? raw) {
     return null;
   }
   final stripped = raw
-      .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
-      .replaceAll(RegExp(r'<[^>]+>'), '');
+      .replaceAll(_brTagRegex, '\n')
+      .replaceAll(_htmlTagRegex, '');
   final decoded = decodeHtmlEntities(stripped).trim();
   return decoded.isEmpty ? null : decoded;
 }

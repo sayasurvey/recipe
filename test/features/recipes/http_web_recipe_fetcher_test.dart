@@ -131,6 +131,9 @@ class _FakeHttpClient extends Fake implements HttpClient {
   bool closed = false;
 
   @override
+  bool autoUncompress = true;
+
+  @override
   Duration? connectionTimeout;
 
   @override
@@ -755,7 +758,179 @@ void main() {
           isA<WebRecipeExtractorFailure>().having(
             (e) => e.code,
             'code',
-            'timeout',
+            WebRecipeErrorCode.timeout,
+          ),
+        ),
+      );
+    });
+
+    test('通常Webページ取得時のDNSルックアップが1回のみ実行される', () async {
+      var lookupCount = 0;
+      final client = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html; charset=utf-8',
+          bodyBytes: utf8.encode('<p>カレー</p>'),
+        ),
+      );
+      final fetcher = _createFetcher(
+        client,
+        hostLookup: (host) async {
+          lookupCount++;
+          return [InternetAddress('93.184.216.34')];
+        },
+      );
+      final data = await fetcher.fetchRecipePage('https://example.com/curry');
+      expect(data.cleanedText, contains('カレー'));
+      expect(lookupCount, 1);
+    });
+
+    test('Content-Type または meta charset が非UTF-8の場合は unsupported_charset を返す', () async {
+      final headerClient = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html; charset=shift_jis',
+          bodyBytes: [0x82, 0xA0, 0x82, 0xA2],
+        ),
+      );
+      await expectLater(
+        _createFetcher(headerClient).fetchRecipePage('https://example.com/sjis'),
+        throwsA(
+          isA<WebRecipeExtractorFailure>().having(
+            (e) => e.code,
+            'code',
+            WebRecipeErrorCode.unsupportedCharset,
+          ),
+        ),
+      );
+
+      final metaClient = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html',
+          bodyBytes: latin1.encode(
+            '<html><head><meta charset="euc-jp"></head><body>recipe</body></html>',
+          ),
+        ),
+      );
+      await expectLater(
+        _createFetcher(metaClient).fetchRecipePage('https://example.com/eucjp'),
+        throwsA(
+          isA<WebRecipeExtractorFailure>().having(
+            (e) => e.code,
+            'code',
+            WebRecipeErrorCode.unsupportedCharset,
+          ),
+        ),
+      );
+
+      final equivClient = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html',
+          bodyBytes: latin1.encode(
+            '<html><head><meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS"></head><body>recipe</body></html>',
+          ),
+        ),
+      );
+      await expectLater(
+        _createFetcher(equivClient).fetchRecipePage('https://example.com/equiv'),
+        throwsA(
+          isA<WebRecipeExtractorFailure>().having(
+            (e) => e.code,
+            'code',
+            WebRecipeErrorCode.unsupportedCharset,
+          ),
+        ),
+      );
+    });
+
+    test('Content-Length が小さくても展開後サイズが上限を超える場合は response_too_large で中断する', () async {
+      final oversized = List<int>.filled(AiConfig.maxWebHtmlBytes + 100, 0x61);
+      final client = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html; charset=utf-8',
+          contentLength: 128,
+          bodyBytes: oversized,
+        ),
+      );
+      await expectLater(
+        _createFetcher(client).fetchRecipePage('https://example.com/gzip-bomb'),
+        throwsA(
+          isA<WebRecipeExtractorFailure>().having(
+            (e) => e.code,
+            'code',
+            WebRecipeErrorCode.responseTooLarge,
+          ),
+        ),
+      );
+    });
+
+    test('NULバイトを含まず制御文字比率が高い応答もバイナリとして拒否する', () async {
+      final body = List<int>.generate(100, (i) => i.isEven ? 0x05 : 0x41);
+      final client = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          bodyBytes: body,
+        ),
+      );
+      await expectLater(
+        _createFetcher(client).fetchRecipePage('https://example.com/ctrl-bin'),
+        throwsA(
+          isA<WebRecipeExtractorFailure>().having(
+            (e) => e.code,
+            'code',
+            WebRecipeErrorCode.unsupportedContentType,
+          ),
+        ),
+      );
+    });
+
+    test('YouTube oEmbed フォールバック失敗時でも取得済み情報で継続できる', () async {
+      final client = _FakeHttpClient((uri) async {
+        if (uri.path == '/oembed') {
+          return _FakeHttpClientResponse(
+            statusCode: HttpStatus.internalServerError,
+          );
+        }
+        return _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html; charset=utf-8',
+          bodyBytes: utf8.encode(
+            '<html><head></head><body>'
+            '<script>var ytInitialPlayerResponse = {"videoDetails":{"title":"概要欄のみレシピ","shortDescription":"玉ねぎ 1個"}};</script>'
+            '</body></html>',
+          ),
+        );
+      });
+      final data = await _createFetcher(client).fetchRecipePage(
+        'https://www.youtube.com/watch?v=AbCdEf12345',
+      );
+      expect(data.site, SupportedRecipeSite.youtube);
+      expect(data.pageTitle, '概要欄のみレシピ');
+      expect(data.cleanedText, contains('玉ねぎ 1個'));
+    });
+
+    test('複数ホップの累積遅延が全体タイムアウト予算を超えると timeout で打ち切る', () async {
+      final client = _FakeHttpClient((uri) async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        return _FakeHttpClientResponse(
+          statusCode: HttpStatus.found,
+          location: '/hop-${uri.path.length}',
+        );
+      });
+      final fetcher = _createFetcher(
+        client,
+        fetchTimeout: const Duration(milliseconds: 90),
+      );
+      await expectLater(
+        fetcher.fetchRecipePage('https://example.com/start'),
+        throwsA(
+          isA<WebRecipeExtractorFailure>().having(
+            (e) => e.code,
+            'code',
+            WebRecipeErrorCode.timeout,
           ),
         ),
       );

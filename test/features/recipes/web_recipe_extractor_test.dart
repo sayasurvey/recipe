@@ -579,5 +579,64 @@ void main() {
       );
       expect(info.thumbnailUrl, isNull);
     });
+
+    test('末尾ドット付きホスト（FQDN表記）でもサイト判定と YouTube 動画ID抽出ができる', () {
+      expect(
+        detectRecipeSite(Uri.parse('https://cookpad.com./recipe/12345')),
+        SupportedRecipeSite.cookpad,
+      );
+      expect(
+        detectRecipeSite(
+          Uri.parse('https://www.youtube.com./watch?v=AbCdEf12345'),
+        ),
+        SupportedRecipeSite.youtube,
+      );
+      expect(
+        extractYouTubeVideoId(
+          Uri.parse('https://www.youtube.com./watch?v=AbCdEf12345'),
+        ),
+        'AbCdEf12345',
+      );
+    });
+
+    test('head 未終了の巨大 HTML でも先頭64KB範囲で meta と title を抽出できる', () {
+      final html =
+          '<html><head><title>先頭タイトル</title>'
+          '<meta property="og:image" content="https://example.com/img.jpg">'
+          '${'a' * (70 * 1024)}';
+      final meta = extractMetaContents(html);
+      expect(meta['og:image'], 'https://example.com/img.jpg');
+      expect(extractHtmlTitle(html, metaMap: meta), '先頭タイトル');
+    });
+
+    test('引用符なし・charset パラメータ付き JSON-LD script タグを解析できる', () {
+      const unquotedHtml = '''
+      <html><head>
+      <script type=application/ld+json>
+      {"@type":"Recipe","name":"引用符なしレシピ","recipeIngredient":["たまご 2個"],"recipeInstructions":["焼く"]}
+      </script>
+      </head></html>
+      ''';
+      final unquoted = parseJsonLdRecipeFromHtml(
+        unquotedHtml,
+        sourceUrl: 'https://example.com/unquoted',
+      );
+      expect(unquoted, isNotNull);
+      expect(unquoted!.recipe.title, '引用符なしレシピ');
+
+      const charsetHtml = '''
+      <html><head>
+      <script type="application/ld+json; charset=utf-8">
+      {"@type":"Recipe","name":"charset付きレシピ","recipeIngredient":["牛乳 200ml"],"recipeInstructions":["温める"]}
+      </script>
+      </head></html>
+      ''';
+      final withCharset = parseJsonLdRecipeFromHtml(
+        charsetHtml,
+        sourceUrl: 'https://example.com/charset',
+      );
+      expect(withCharset, isNotNull);
+      expect(withCharset!.recipe.title, 'charset付きレシピ');
+    });
   });
 }

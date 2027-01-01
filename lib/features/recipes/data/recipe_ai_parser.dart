@@ -78,6 +78,8 @@ Schema buildWebRecipeExtractionSchema() {
   );
 }
 
+const int _maxSiteNameLength = 100;
+
 /// Web ページ / YouTube 概要欄からのレシピ構造化抽出プロンプトを組み立てる。
 String buildWebExtractionPrompt({
   required String sourceUrl,
@@ -90,7 +92,7 @@ String buildWebExtractionPrompt({
     contentText.trim(),
     AiConfig.maxWebContentChars,
   );
-  final safeSiteName = truncateNullableText(siteName, 100);
+  final safeSiteName = truncateNullableText(siteName, _maxSiteNameLength);
   final safePageTitle = truncateNullableText(pageTitle, Recipe.maxTitleLength);
 
   final buffer = StringBuffer(

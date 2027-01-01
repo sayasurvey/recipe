@@ -3,6 +3,41 @@ import 'dart:io';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 
+/// Web レシピ取得・検証時のエラーコード定数。
+abstract final class WebRecipeErrorCode {
+  static const String invalidUrl = 'invalid_url';
+  static const String insecureUrl = 'insecure_url';
+  static const String blockedPort = 'blocked_port';
+  static const String blockedHost = 'blocked_host';
+  static const String invalidRedirect = 'invalid_redirect';
+  static const String tooManyRedirects = 'too_many_redirects';
+  static const String accessDenied = 'access_denied';
+  static const String notFound = 'not_found';
+  static const String httpError = 'http_error';
+  static const String unsupportedContentType = 'unsupported_content_type';
+  static const String unsupportedCharset = 'unsupported_charset';
+  static const String responseTooLarge = 'response_too_large';
+  static const String timeout = 'timeout';
+  static const String networkError = 'network_error';
+  static const String httpException = 'http_exception';
+  static const String emptyContent = 'empty_content';
+  static const String invalidYoutubeUrl = 'invalid_youtube_url';
+  static const String youtubeEmpty = 'youtube_empty';
+}
+
+/// ホスト名を比較・判定用に正規化する（小文字化・前後空白/角括弧/末尾ドット除去）。
+String normalizeHostForComparison(String rawHost) {
+  var host = rawHost.trim().toLowerCase();
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.substring(1, host.length - 1);
+  }
+  // 末尾ドット（FQDN 表記の localhost. / www.youtube.com. など）を除去
+  while (host.endsWith('.')) {
+    host = host.substring(0, host.length - 1);
+  }
+  return host;
+}
+
 /// 対応レシピサイトの種別。
 enum SupportedRecipeSite {
   cookpad('cookpad', 'クックパッド'),
@@ -93,14 +128,14 @@ ValidatedExternalUrl validateExternalRecipeUrl(String rawInput) {
   if (normalizedUrl == null) {
     return const ValidatedExternalUrl.failure(
       errorMessage: '有効なURL（https://）を入力してください。',
-      errorCode: 'invalid_url',
+      errorCode: WebRecipeErrorCode.invalidUrl,
     );
   }
   final uri = Uri.parse(normalizedUrl);
   if (uri.scheme != 'https') {
     return const ValidatedExternalUrl.failure(
       errorMessage: '安全のため https:// のURLを入力してください。',
-      errorCode: 'insecure_url',
+      errorCode: WebRecipeErrorCode.insecureUrl,
     );
   }
   return ValidatedExternalUrl.success(
@@ -136,14 +171,7 @@ bool isBlockedIpAddress(InternetAddress ip) {
 
 /// SSRF 対策として、ローカルホスト・プライベート IP・リンクローカル IP 等を拒否する。
 bool isBlockedHostOrIp(String rawHost) {
-  var host = rawHost.trim().toLowerCase();
-  if (host.startsWith('[') && host.endsWith(']')) {
-    host = host.substring(1, host.length - 1);
-  }
-  // 末尾ドット（FQDN 表記の localhost. など）を除去
-  while (host.endsWith('.')) {
-    host = host.substring(0, host.length - 1);
-  }
+  final host = normalizeHostForComparison(rawHost);
   if (host.isEmpty) {
     return true;
   }
@@ -320,7 +348,7 @@ String redactUrlForLog(String rawUrl) {
 
 /// URL のホスト名から対応サイトを判定する。
 SupportedRecipeSite detectRecipeSite(Uri uri) {
-  final host = uri.host.toLowerCase();
+  final host = normalizeHostForComparison(uri.host);
   if (host == 'cookpad.com' || host.endsWith('.cookpad.com')) {
     return SupportedRecipeSite.cookpad;
   }
@@ -346,7 +374,7 @@ SupportedRecipeSite detectRecipeSite(Uri uri) {
 
 /// YouTube URL から動画 ID（11文字目安）を抽出する。
 String? extractYouTubeVideoId(Uri uri) {
-  final host = uri.host.toLowerCase();
+  final host = normalizeHostForComparison(uri.host);
   if (host == 'youtu.be') {
     final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
     return segments.isNotEmpty ? _sanitizeVideoId(segments.first) : null;

@@ -88,8 +88,34 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
     'application/json',
   };
 
+  static const Set<String> _supportedUtf8Charsets = {
+    'utf-8',
+    'utf8',
+    'us-ascii',
+    'ascii',
+  };
+
+  static final RegExp _metaCharsetRegex = RegExp(
+    r'''<meta\b[^>]*\bcharset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>;]+))''',
+    caseSensitive: false,
+  );
+
+  static final RegExp _httpEquivContentTypeRegex = RegExp(
+    r'''<meta\b[^>]*\bhttp-equiv\s*=\s*(?:"content-type"|'content-type'|content-type)[^>]*>''',
+    caseSensitive: false,
+  );
+
+  static final RegExp _contentTypeCharsetRegex = RegExp(
+    r'''\bcharset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"';>]+))''',
+    caseSensitive: false,
+  );
+
+  /// レスポンスバイト列のデコード済みデータ（文字コード検証用にヘッダー情報も保持する）。
   HttpClient _obtainClient(Duration timeout) {
     final client = _client ??= _httpClientFactory();
+    // gzip / deflate 圧縮レスポンスを透過的に展開する前提。
+    // 圧縮爆弾対策として、本文読み取り時に展開後サイズ（builder.length）で maxBytes を厳密に制限する。
+    client.autoUncompress = true;
     client.connectionTimeout = timeout;
     return client;
   }
@@ -113,11 +139,8 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
     final normalizedUrl = validated.normalizedUrl!;
     final uri = validated.uri!;
     final site = validated.site!;
-    await _assertSafeExternalUri(
-      uri,
-      isRedirect: false,
-      timeout: fetchTimeout,
-    );
+    // 同期の静的 URL 検証のみ先に行い、DNS 解決を含む検証は _getBytesWithRedirects 内に一本化する
+    _assertSafeExternalUriSync(uri, isRedirect: false);
 
     if (site == SupportedRecipeSite.youtube) {
       return _fetchYouTubeRecipe(uri, normalizedUrl);
@@ -138,7 +161,7 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
     if (parsed == null) {
       throw const WebRecipeExtractorFailure(
         'ページからテキストを取得できませんでした。別のURLをお試しください。',
-        code: 'empty_content',
+        code: WebRecipeErrorCode.emptyContent,
       );
     }
     return parsed;
@@ -152,7 +175,7 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
     if (videoId == null) {
       throw const WebRecipeExtractorFailure(
         'YouTubeの動画URLを確認できませんでした（watch / youtu.be / shorts 形式に対応）。',
-        code: 'invalid_youtube_url',
+        code: WebRecipeErrorCode.invalidYoutubeUrl,
       );
     }
 
@@ -189,7 +212,7 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
     if (text.isEmpty) {
       throw const WebRecipeExtractorFailure(
         'YouTube動画の情報を取得できませんでした。概要欄にレシピが記載された動画でお試しください。',
-        code: 'youtube_empty',
+        code: WebRecipeErrorCode.youtubeEmpty,
       );
     }
 
@@ -239,21 +262,21 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
       return null;
     }
     try {
-      final bytes = await _getBytesWithRedirects(
+      final result = await _getBytesWithRedirects(
         Uri.parse(validUrl),
         timeout: AiConfig.webImageFetchTimeout,
         maxBytes: AiConfig.maxUploadImageBytes - 1,
         accept: 'image/*',
         isValidContentType: (mime) => mime.startsWith('image/'),
       );
-      if (bytes.isEmpty) {
+      if (result.bytes.isEmpty) {
         return null;
       }
-      final mime = detectImageMimeTypeFromBytes(bytes);
+      final mime = detectImageMimeTypeFromBytes(result.bytes);
       if (mime == null) {
         return null;
       }
-      return RecipePhotoInput(bytes: bytes, mimeType: mime);
+      return RecipePhotoInput(bytes: result.bytes, mimeType: mime);
     } catch (e) {
       if (kDebugMode) {
         debugPrint(
@@ -269,45 +292,110 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
     required Duration timeout,
     required int maxBytes,
   }) async {
-    final bytes = await _getBytesWithRedirects(
+    final result = await _getBytesWithRedirects(
       uri,
       timeout: timeout,
       maxBytes: maxBytes,
       accept: 'text/html,application/xhtml+xml,application/json;q=0.9',
       isValidContentType: _allowedHtmlMimeTypes.contains,
     );
-    if (_looksLikeBinaryResponse(bytes)) {
+    if (_looksLikeBinaryResponse(result.bytes)) {
       throw const WebRecipeExtractorFailure(
         '対応していないコンテンツ形式のため取得できませんでした。',
-        code: 'unsupported_content_type',
+        code: WebRecipeErrorCode.unsupportedContentType,
       );
     }
-    return utf8.decode(bytes, allowMalformed: true);
+    _assertSupportedCharset(
+      headerCharset: result.charset,
+      bytes: result.bytes,
+    );
+    return utf8.decode(result.bytes, allowMalformed: true);
+  }
+
+  /// `Content-Type` や HTML 先頭の `<meta charset>` が明示的に非 UTF-8 を指す場合はエラーとする。
+  static void _assertSupportedCharset({
+    required String? headerCharset,
+    required Uint8List bytes,
+  }) {
+    final normalizedHeader = headerCharset?.trim().toLowerCase();
+    if (normalizedHeader != null && normalizedHeader.isNotEmpty) {
+      if (!_supportedUtf8Charsets.contains(normalizedHeader)) {
+        throw WebRecipeExtractorFailure(
+          'このページの文字コード（$normalizedHeader）は現在サポートされていません。別のページをお試しください。',
+          code: WebRecipeErrorCode.unsupportedCharset,
+        );
+      }
+      return;
+    }
+
+    // ヘッダーに charset がない場合は先頭 4KB（ASCII 範囲）から <meta charset> を簡易確認する
+    const metaScanLimit = 4096;
+    final sampleLen = bytes.length < metaScanLimit
+        ? bytes.length
+        : metaScanLimit;
+    if (sampleLen == 0) {
+      return;
+    }
+    final headSnippet = latin1.decode(bytes.sublist(0, sampleLen));
+    String? metaCharset;
+    final directMatch = _metaCharsetRegex.firstMatch(headSnippet);
+    if (directMatch != null) {
+      metaCharset =
+          directMatch.group(1) ?? directMatch.group(2) ?? directMatch.group(3);
+    } else {
+      final equivMatch = _httpEquivContentTypeRegex.firstMatch(headSnippet);
+      if (equivMatch != null) {
+        final ctMatch = _contentTypeCharsetRegex.firstMatch(
+          equivMatch.group(0)!,
+        );
+        if (ctMatch != null) {
+          metaCharset = ctMatch.group(1) ?? ctMatch.group(2) ?? ctMatch.group(3);
+        }
+      }
+    }
+    final normalizedMeta = metaCharset?.trim().toLowerCase();
+    if (normalizedMeta != null &&
+        normalizedMeta.isNotEmpty &&
+        !_supportedUtf8Charsets.contains(normalizedMeta)) {
+      throw WebRecipeExtractorFailure(
+        'このページの文字コード（$normalizedMeta）は現在サポートされていません。別のページをお試しください。',
+        code: WebRecipeErrorCode.unsupportedCharset,
+      );
+    }
   }
 
   /// `Content-Type` 欠落時に任意バイナリがテキスト抽出へ流入するのを防ぐ簡易判定。
   static bool _looksLikeBinaryResponse(Uint8List bytes) {
     const sampleLimit = 4096;
     final len = bytes.length < sampleLimit ? bytes.length : sampleLimit;
+    if (len == 0) {
+      return false;
+    }
+    var controlCount = 0;
     for (var i = 0; i < len; i++) {
-      if (bytes[i] == 0x00) {
+      final b = bytes[i];
+      if (b == 0x00) {
         return true;
       }
+      // タブ(0x09)・改行(0x0A, 0x0D)・ISO-2022-JP エスケープ(0x1B)を除く制御文字を数える
+      if ((b >= 0x01 && b <= 0x08) ||
+          (b >= 0x0E && b <= 0x1A) ||
+          (b >= 0x1C && b <= 0x1F)) {
+        controlCount++;
+      }
     }
-    return false;
+    return controlCount * 100 > len * 15;
   }
 
-  Future<void> _assertSafeExternalUri(
-    Uri uri, {
-    required bool isRedirect,
-    required Duration timeout,
-  }) async {
+  void _assertSafeExternalUriSync(Uri uri, {required bool isRedirect}) {
     if (uri.scheme != 'https') {
       throw WebRecipeExtractorFailure(
         isRedirect
             ? '安全でないリダイレクト先が検出されたため取得を中断しました。'
             : '安全のため https:// のURLを入力してください。',
-        code: isRedirect ? 'invalid_redirect' : 'insecure_url',
+        code: isRedirect
+            ? WebRecipeErrorCode.invalidRedirect
+            : WebRecipeErrorCode.insecureUrl,
       );
     }
     if (uri.hasPort && uri.port != 443) {
@@ -315,7 +403,9 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
         isRedirect
             ? '安全でないリダイレクト先が検出されたため取得を中断しました。'
             : '標準ポート以外のURLにはアクセスできません。',
-        code: isRedirect ? 'invalid_redirect' : 'blocked_port',
+        code: isRedirect
+            ? WebRecipeErrorCode.invalidRedirect
+            : WebRecipeErrorCode.blockedPort,
       );
     }
     if (uri.host.isEmpty || uri.userInfo.isNotEmpty || isBlockedHostOrIp(uri.host)) {
@@ -323,17 +413,24 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
         isRedirect
             ? '安全でないリダイレクト先が検出されたため取得を中断しました。'
             : 'このURLにはアクセスできません。公開されているWebサイトのURLを入力してください。',
-        code: isRedirect ? 'invalid_redirect' : 'blocked_host',
+        code: isRedirect
+            ? WebRecipeErrorCode.invalidRedirect
+            : WebRecipeErrorCode.blockedHost,
       );
     }
+  }
+
+  Future<void> _assertSafeExternalUri(
+    Uri uri, {
+    required bool isRedirect,
+    required Duration timeout,
+  }) async {
+    _assertSafeExternalUriSync(uri, isRedirect: isRedirect);
 
     // DNS リバインディング対策: IP リテラルでない場合は解決先 IP をすべて検証する。
     // NOTE: モバイルクライアント側通信のため、検証後と HttpClient.getUrl 内部の
     // 再解決の間（TOCTOU）は TLS SNI / Host 整合性維持を優先し、リスク受容の前提とする。
-    var host = uri.host.trim().toLowerCase();
-    if (host.startsWith('[') && host.endsWith(']')) {
-      host = host.substring(1, host.length - 1);
-    }
+    final host = normalizeHostForComparison(uri.host);
     if (InternetAddress.tryParse(host) == null) {
       final addresses = await _hostLookup(host).timeout(timeout);
       if (addresses.isEmpty || addresses.any(isBlockedIpAddress)) {
@@ -341,19 +438,100 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
           isRedirect
               ? '安全でないリダイレクト先が検出されたため取得を中断しました。'
               : 'このURLにはアクセスできません。公開されているWebサイトのURLを入力してください。',
-          code: isRedirect ? 'invalid_redirect' : 'blocked_host',
+          code: isRedirect
+              ? WebRecipeErrorCode.invalidRedirect
+              : WebRecipeErrorCode.blockedHost,
         );
       }
     }
   }
 
-  Future<Uint8List> _getBytesWithRedirects(
+  static Duration _remainingTimeout(Stopwatch stopwatch, Duration totalTimeout) {
+    final remaining = totalTimeout - stopwatch.elapsed;
+    if (remaining <= Duration.zero) {
+      throw TimeoutException('Request exceeded total timeout budget');
+    }
+    return remaining;
+  }
+
+  /// 残り時間内にストリームを読み切る。
+  ///
+  /// `Stream.timeout` はチャンク間隔でリセットされるため、[Timer] で全体期限を監視し、
+  /// 期限超過時は即座に購読をキャンセルして [TimeoutException] を発生させる。
+  static Future<Uint8List> _readResponseBytes(
+    HttpClientResponse response, {
+    required int maxBytes,
+    required Stopwatch stopwatch,
+    required Duration totalTimeout,
+  }) {
+    final remaining = _remainingTimeout(stopwatch, totalTimeout);
+    final completer = Completer<Uint8List>();
+    final builder = BytesBuilder(copy: false);
+    StreamSubscription<List<int>>? subscription;
+    Timer? timer;
+
+    void fail(Object error, StackTrace stackTrace) {
+      if (completer.isCompleted) {
+        return;
+      }
+      timer?.cancel();
+      subscription?.cancel();
+      completer.completeError(error, stackTrace);
+    }
+
+    timer = Timer(remaining, () {
+      fail(
+        TimeoutException('Response body read exceeded total timeout'),
+        StackTrace.current,
+      );
+    });
+
+    subscription = response.listen(
+      (chunk) {
+        if (completer.isCompleted) {
+          return;
+        }
+        if (stopwatch.elapsed >= totalTimeout) {
+          fail(
+            TimeoutException('Response body read exceeded total timeout'),
+            StackTrace.current,
+          );
+          return;
+        }
+        if (builder.length + chunk.length > maxBytes) {
+          fail(
+            const WebRecipeExtractorFailure(
+              'ページサイズが大きすぎるため取得できませんでした。',
+              code: WebRecipeErrorCode.responseTooLarge,
+            ),
+            StackTrace.current,
+          );
+          return;
+        }
+        builder.add(chunk);
+      },
+      onError: fail,
+      onDone: () {
+        if (completer.isCompleted) {
+          return;
+        }
+        timer?.cancel();
+        completer.complete(builder.takeBytes());
+      },
+      cancelOnError: true,
+    );
+
+    return completer.future;
+  }
+
+  Future<({Uint8List bytes, String? charset})> _getBytesWithRedirects(
     Uri initialUri, {
     required Duration timeout,
     required int maxBytes,
     required String accept,
     required bool Function(String mimeType) isValidContentType,
   }) async {
+    final stopwatch = Stopwatch()..start();
     final client = _obtainClient(timeout);
     try {
       var currentUri = initialUri;
@@ -361,10 +539,12 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
         await _assertSafeExternalUri(
           currentUri,
           isRedirect: hop > 0,
-          timeout: timeout,
+          timeout: _remainingTimeout(stopwatch, timeout),
         );
 
-        final request = await client.getUrl(currentUri).timeout(timeout);
+        final request = await client
+            .getUrl(currentUri)
+            .timeout(_remainingTimeout(stopwatch, timeout));
         request.followRedirects = false;
         request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
         request.headers.set(HttpHeaders.acceptHeader, accept);
@@ -373,7 +553,9 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
           'ja,en-US;q=0.9,en;q=0.8',
         );
 
-        final response = await request.close().timeout(timeout);
+        final response = await request
+            .close()
+            .timeout(_remainingTimeout(stopwatch, timeout));
 
         if (response.isRedirect ||
             response.statusCode == HttpStatus.movedPermanently ||
@@ -382,11 +564,13 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
             response.statusCode == HttpStatus.temporaryRedirect ||
             response.statusCode == HttpStatus.permanentRedirect) {
           final location = response.headers.value(HttpHeaders.locationHeader);
-          await response.drain<void>();
+          await response
+              .drain<void>()
+              .timeout(_remainingTimeout(stopwatch, timeout));
           if (location == null || location.isEmpty) {
             throw const WebRecipeExtractorFailure(
               'ページのリダイレクト先を確認できませんでした。',
-              code: 'invalid_redirect',
+              code: WebRecipeErrorCode.invalidRedirect,
             );
           }
           try {
@@ -394,97 +578,89 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
           } on FormatException {
             throw const WebRecipeExtractorFailure(
               'ページのリダイレクト先を確認できませんでした。',
-              code: 'invalid_redirect',
+              code: WebRecipeErrorCode.invalidRedirect,
             );
           }
           continue;
         }
 
         if (response.statusCode < 200 || response.statusCode >= 300) {
-          await response.drain<void>();
+          await response
+              .drain<void>()
+              .timeout(_remainingTimeout(stopwatch, timeout));
           if (response.statusCode == 403 || response.statusCode == 429) {
             throw const WebRecipeExtractorFailure(
               'サイト側からアクセスが制限されました。時間をおくか、別の方法で登録してください。',
-              code: 'access_denied',
+              code: WebRecipeErrorCode.accessDenied,
             );
           }
           if (response.statusCode == 404) {
             throw const WebRecipeExtractorFailure(
               'レシピページが見つかりませんでした（404）。URLを確認してください。',
-              code: 'not_found',
+              code: WebRecipeErrorCode.notFound,
             );
           }
           throw WebRecipeExtractorFailure(
             'ページの取得に失敗しました（HTTP ${response.statusCode}）。',
-            code: 'http_error',
+            code: WebRecipeErrorCode.httpError,
           );
         }
 
-        final contentType = response.headers.contentType?.mimeType
-            .toLowerCase();
+        final contentTypeHeader = response.headers.contentType;
+        final contentType = contentTypeHeader?.mimeType.toLowerCase();
         if (contentType != null &&
             contentType.isNotEmpty &&
             !isValidContentType(contentType)) {
-          await response.drain<void>();
+          await response
+              .drain<void>()
+              .timeout(_remainingTimeout(stopwatch, timeout));
           throw const WebRecipeExtractorFailure(
             '対応していないコンテンツ形式のため取得できませんでした。',
-            code: 'unsupported_content_type',
+            code: WebRecipeErrorCode.unsupportedContentType,
           );
         }
 
         if (response.contentLength > maxBytes) {
-          await response.drain<void>();
+          await response
+              .drain<void>()
+              .timeout(_remainingTimeout(stopwatch, timeout));
           throw const WebRecipeExtractorFailure(
             'ページサイズが大きすぎるため取得できませんでした。',
-            code: 'response_too_large',
+            code: WebRecipeErrorCode.responseTooLarge,
           );
         }
 
-        final stopwatch = Stopwatch()..start();
-        final builder = BytesBuilder(copy: false);
-        Duration remainingTimeout() {
-          final remaining = timeout - stopwatch.elapsed;
-          if (remaining <= Duration.zero) {
-            throw TimeoutException('Response body read exceeded total timeout');
-          }
-          return remaining;
-        }
-
-        await for (final chunk in response.timeout(remainingTimeout())) {
-          remainingTimeout();
-          if (builder.length + chunk.length > maxBytes) {
-            throw const WebRecipeExtractorFailure(
-              'ページサイズが大きすぎるため取得できませんでした。',
-              code: 'response_too_large',
-            );
-          }
-          builder.add(chunk);
-        }
-        return builder.takeBytes();
+        final bytes = await _readResponseBytes(
+          response,
+          maxBytes: maxBytes,
+          stopwatch: stopwatch,
+          totalTimeout: timeout,
+        );
+        return (bytes: bytes, charset: contentTypeHeader?.charset);
       }
 
       throw const WebRecipeExtractorFailure(
         'リダイレクト回数が上限を超えました。',
-        code: 'too_many_redirects',
+        code: WebRecipeErrorCode.tooManyRedirects,
       );
     } on WebRecipeExtractorFailure {
       rethrow;
     } on TimeoutException {
       throw const WebRecipeExtractorFailure(
         'ページの取得がタイムアウトしました。通信環境を確認して再試行してください。',
-        code: 'timeout',
+        code: WebRecipeErrorCode.timeout,
       );
     } on SocketException {
       throw const WebRecipeExtractorFailure(
         'ネットワークに接続できませんでした。通信環境を確認してください。',
-        code: 'network_error',
+        code: WebRecipeErrorCode.networkError,
       );
     } on HttpException catch (e) {
       throw WebRecipeExtractorFailure(
         kDebugMode
             ? '通信エラーが発生しました: ${e.message}'
             : '通信エラーが発生しました。URLを確認してください。',
-        code: 'http_exception',
+        code: WebRecipeErrorCode.httpException,
       );
     }
   }

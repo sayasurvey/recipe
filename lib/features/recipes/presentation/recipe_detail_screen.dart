@@ -3,6 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
+import 'package:recipe_pocket/features/folders/domain/folder.dart';
+import 'package:recipe_pocket/features/folders/domain/folder_style.dart';
+import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
+import 'package:recipe_pocket/features/folders/presentation/widgets/folder_assign_sheet.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
@@ -22,6 +26,26 @@ class RecipeDetailScreen extends ConsumerStatefulWidget {
 
 class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
   bool _isDeleting = false;
+  bool _isTogglingFavorite = false;
+
+  Future<void> _toggleFavorite(Recipe recipe) async {
+    if (_isDeleting || _isTogglingFavorite) {
+      return;
+    }
+    setState(() => _isTogglingFavorite = true);
+    try {
+      await ref
+          .read(recipeControllerProvider.notifier)
+          .updateFavorite(
+            recipeId: recipe.id,
+            isFavorite: !recipe.isFavorite,
+          );
+    } finally {
+      if (mounted) {
+        setState(() => _isTogglingFavorite = false);
+      }
+    }
+  }
 
   Future<void> _confirmAndDelete(Recipe recipe) async {
     if (_isDeleting) {
@@ -89,7 +113,9 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listenRecipeError(context);
+    ref.listenFolderError(context);
     final recipeAsync = ref.watch(recipeByIdProvider(widget.recipeId));
+    final folders = ref.watch(foldersProvider).value ?? const <RecipeFolder>[];
 
     return recipeAsync.when(
       loading: () => Scaffold(
@@ -108,11 +134,37 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
           );
         }
 
+        final assignedFolders = folders
+            .where((folder) => recipe.folderIds.contains(folder.id))
+            .toList(growable: false);
+
         return _RecipeDetailBody(
           recipe: recipe,
+          assignedFolders: assignedFolders,
           isDeleting: _isDeleting,
+          isTogglingFavorite: _isTogglingFavorite,
+          onToggleFavorite: () => _toggleFavorite(recipe),
           onEdit: () => context.push(AppRoutes.recipeEditPath(recipe.id)),
           onDelete: () => _confirmAndDelete(recipe),
+          onFolderTap: (folder) =>
+              context.push(AppRoutes.folderRecipesPath(folder.id)),
+          onAssignFolders: () async {
+            final messenger = ScaffoldMessenger.of(context);
+            final updated = await showFolderAssignSheet(
+              context,
+              recipe: recipe,
+            );
+            if (updated == true && mounted) {
+              messenger
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  const SnackBar(
+                    content: Text('フォルダ設定を更新しました。'),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+            }
+          },
           onGenerateImage: () async {
             final messenger = ScaffoldMessenger.of(context);
             final updated = await showRecipeImageGenSheet(
@@ -139,16 +191,26 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
 class _RecipeDetailBody extends StatelessWidget {
   const _RecipeDetailBody({
     required this.recipe,
+    required this.assignedFolders,
     required this.isDeleting,
+    required this.isTogglingFavorite,
+    required this.onToggleFavorite,
     required this.onEdit,
     required this.onDelete,
+    required this.onFolderTap,
+    required this.onAssignFolders,
     required this.onGenerateImage,
   });
 
   final Recipe recipe;
+  final List<RecipeFolder> assignedFolders;
   final bool isDeleting;
+  final bool isTogglingFavorite;
+  final VoidCallback onToggleFavorite;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final ValueChanged<RecipeFolder> onFolderTap;
+  final VoidCallback onAssignFolders;
   final VoidCallback onGenerateImage;
 
   @override
@@ -197,14 +259,20 @@ class _RecipeDetailBody extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (recipe.isFavorite)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 8, top: 4),
-                        child: Icon(
-                          Icons.favorite_rounded,
-                          color: colorScheme.primary,
-                        ),
+                    IconButton(
+                      tooltip: recipe.isFavorite ? 'お気に入り解除' : 'お気に入りに追加',
+                      onPressed: (isDeleting || isTogglingFavorite)
+                          ? null
+                          : onToggleFavorite,
+                      icon: Icon(
+                        recipe.isFavorite
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        color: recipe.isFavorite
+                            ? colorScheme.primary
+                            : colorScheme.onSurfaceVariant,
                       ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -226,6 +294,36 @@ class _RecipeDetailBody extends StatelessWidget {
                     _InfoChip(
                       icon: Icons.source_outlined,
                       label: recipe.sourceType.label,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final folder in assignedFolders)
+                      ActionChip(
+                        avatar: Icon(
+                          FolderStyle.resolveIcon(folder.iconName),
+                          size: 16,
+                          color: FolderStyle.resolveColor(folder.colorHex),
+                        ),
+                        label: Text(folder.name),
+                        onPressed: isDeleting
+                            ? null
+                            : () => onFolderTap(folder),
+                      ),
+                    ActionChip(
+                      avatar: Icon(
+                        Icons.create_new_folder_outlined,
+                        size: 16,
+                        color: colorScheme.primary,
+                      ),
+                      label: Text(
+                        assignedFolders.isEmpty ? 'フォルダに追加' : 'フォルダ編集',
+                      ),
+                      onPressed: isDeleting ? null : onAssignFolders,
                     ),
                   ],
                 ),

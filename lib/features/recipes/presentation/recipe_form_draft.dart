@@ -62,6 +62,9 @@ class RecipeFormDraft {
     );
     isFavoriteNotifier = ValueNotifier<bool>(initial?.isFavorite ?? false);
     ratingNotifier = ValueNotifier<double?>(initial?.rating);
+    folderIdsNotifier = ValueNotifier<List<String>>(
+      List<String>.unmodifiable(initial?.folderIds ?? const []),
+    );
 
     final initialIngredients = <IngredientFormItem>[];
     if (initial != null && initial.ingredients.isNotEmpty) {
@@ -136,6 +139,7 @@ class RecipeFormDraft {
   late final ValueNotifier<RecipeSourceType> sourceTypeNotifier;
   late final ValueNotifier<bool> isFavoriteNotifier;
   late final ValueNotifier<double?> ratingNotifier;
+  late final ValueNotifier<List<String>> folderIdsNotifier;
   late final ValueNotifier<List<IngredientFormItem>> ingredientsNotifier;
   late final ValueNotifier<List<StepFormItem>> stepsNotifier;
 
@@ -193,6 +197,37 @@ class RecipeFormDraft {
 
   void clearDirty() {
     isDirtyNotifier.value = false;
+  }
+
+  /// フォルダの選択状態をトグルする。
+  void toggleFolder(String folderId) {
+    final next = List<String>.from(folderIdsNotifier.value);
+    if (!next.remove(folderId)) {
+      if (next.length >= Recipe.maxFolderIds) {
+        return;
+      }
+      next.add(folderId);
+    }
+    folderIdsNotifier.value = List<String>.unmodifiable(next);
+    markDirty();
+  }
+
+  /// フォルダIDを選択状態に追加する（フォーム内で新規フォルダを作成した直後など）。
+  void addFolderId(String folderId) {
+    final current = folderIdsNotifier.value;
+    if (current.contains(folderId) || current.length >= Recipe.maxFolderIds) {
+      return;
+    }
+    folderIdsNotifier.value = List<String>.unmodifiable([...current, folderId]);
+    markDirty();
+  }
+
+  /// 初期状態から所属フォルダ一覧が変更されているか判定する。
+  bool get hasFolderIdsChanged {
+    final initialSet = (initialRecipe?.folderIds ?? const <String>[]).toSet();
+    final currentSet = folderIdsNotifier.value.toSet();
+    return initialSet.length != currentSet.length ||
+        !initialSet.containsAll(currentSet);
   }
 
   void _attachIngredientListeners(IngredientFormItem item) {
@@ -447,7 +482,7 @@ class RecipeFormDraft {
         cookedCount: existing?.cookedCount ?? 0,
         lastCookedAt: existing?.lastCookedAt,
         isFavorite: isFavoriteNotifier.value,
-        folderIds: existing?.folderIds ?? const [],
+        folderIds: folderIdsNotifier.value,
         createdAt: existing?.createdAt,
         updatedAt: existing?.updatedAt,
       ),
@@ -463,6 +498,7 @@ class RecipeFormDraft {
     sourceTypeNotifier.dispose();
     isFavoriteNotifier.dispose();
     ratingNotifier.dispose();
+    folderIdsNotifier.dispose();
     isDirtyNotifier.dispose();
     errorIngredientKeyNotifier.dispose();
     errorStepKeyNotifier.dispose();

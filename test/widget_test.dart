@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
+import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
 import 'package:recipe_pocket/main.dart';
 
@@ -68,6 +69,7 @@ void main() {
           authStateChangesProvider.overrideWith((ref) => Stream.value(user)),
           currentAppUserProvider.overrideWith((ref) => Stream.value(null)),
           recipesProvider.overrideWith((ref) => Stream.value(const [])),
+          foldersProvider.overrideWith((ref) => Stream.value(const [])),
         ],
         child: const RecipePocketApp(),
       ),
@@ -79,7 +81,7 @@ void main() {
 
     await tester.tap(find.text('フォルダ'));
     await tester.pumpAndSettle();
-    expect(find.text('フォルダ機能は準備中です'), findsOneWidget);
+    expect(find.text('まだフォルダがありません'), findsOneWidget);
 
     await tester.tap(find.text('設定'));
     await tester.pumpAndSettle();

@@ -1,7 +1,12 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
+import 'package:recipe_pocket/features/folders/domain/folder.dart';
+import 'package:recipe_pocket/features/folders/domain/folder_style.dart';
+import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
+import 'package:recipe_pocket/features/folders/presentation/widgets/folder_form_sheet.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_form_draft.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
@@ -168,6 +173,20 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
       if (!mounted || !success) {
         return;
       }
+      if (_draft.hasFolderIdsChanged) {
+        final folders =
+            ref.read(foldersProvider).value ?? const <RecipeFolder>[];
+        final validFolderIds = folders.map((f) => f.id).toSet();
+        final nextIds = _draft.folderIdsNotifier.value
+            .where(validFolderIds.contains)
+            .toList(growable: false);
+        final folderUpdated = await ref
+            .read(folderControllerProvider.notifier)
+            .updateRecipeFolders(recipeId: recipe.id, folderIds: nextIds);
+        if (!mounted || !folderUpdated) {
+          return;
+        }
+      }
       _allowPopWithoutConfirm = true;
       _draft.clearDirty();
       _showMessage('レシピを更新しました。');
@@ -191,6 +210,7 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listenRecipeError(context);
+    ref.listenFolderError(context);
     final colorScheme = Theme.of(context).colorScheme;
 
     return ValueListenableBuilder<bool>(
@@ -424,6 +444,12 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
                       tasteMemoController: _draft.tasteMemoController,
                       notesController: _draft.notesController,
                     ),
+                    const SizedBox(height: 16),
+                    _RecipeFoldersSection(
+                      folderIdsListenable: _draft.folderIdsNotifier,
+                      onToggleFolder: _draft.toggleFolder,
+                      onFolderCreated: _draft.addFolderId,
+                    ),
                     const SizedBox(height: 24),
                     Consumer(
                       builder: (context, ref, _) {
@@ -453,6 +479,112 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// レシピ登録・編集フォーム内で所属フォルダを選択するセクション。
+class _RecipeFoldersSection extends ConsumerWidget {
+  const _RecipeFoldersSection({
+    required this.folderIdsListenable,
+    required this.onToggleFolder,
+    required this.onFolderCreated,
+  });
+
+  final ValueListenable<List<String>> folderIdsListenable;
+  final ValueChanged<String> onToggleFolder;
+  final ValueChanged<String> onFolderCreated;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final foldersAsync = ref.watch(foldersProvider);
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.folder_outlined,
+                  size: 18,
+                  color: colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'フォルダ',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () async {
+                    final createdId = await showFolderFormSheet(context);
+                    if (createdId != null) {
+                      onFolderCreated(createdId);
+                    }
+                  },
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('新規作成'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            foldersAsync.when(
+              loading: () => const SizedBox(
+                height: 32,
+                child: Center(child: LinearProgressIndicator()),
+              ),
+              error: (_, _) => Text(
+                'フォルダ一覧を読み込めませんでした。',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+              data: (folders) {
+                if (folders.isEmpty) {
+                  return Text(
+                    'まだフォルダがありません。「新規作成」から追加できます。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  );
+                }
+                return ValueListenableBuilder<List<String>>(
+                  valueListenable: folderIdsListenable,
+                  builder: (context, selectedIds, _) {
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: folders.map((folder) {
+                        final isSelected = selectedIds.contains(folder.id);
+                        final color = FolderStyle.resolveColor(folder.colorHex);
+                        return FilterChip(
+                          selected: isSelected,
+                          avatar: Icon(
+                            FolderStyle.resolveIcon(folder.iconName),
+                            size: 16,
+                            color: color,
+                          ),
+                          label: Text(folder.name),
+                          onSelected: (_) => onToggleFolder(folder.id),
+                        );
+                      }).toList(growable: false),
+                    );
+                  },
+                );
+              },
+            ),
+          ],
         ),
       ),
     );

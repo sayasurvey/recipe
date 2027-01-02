@@ -65,6 +65,27 @@ class RecipeController extends Notifier<AsyncValue<void>> {
     return result ?? false;
   }
 
+  /// レシピのお気に入り状態を更新する。
+  Future<bool> updateFavorite({
+    required String recipeId,
+    required bool isFavorite,
+  }) async {
+    final result = await _runAction<bool>(
+      (uid) async {
+        await ref
+            .read(recipeRepositoryProvider)
+            .updateRecipeFavorite(
+              uid,
+              recipeId: recipeId,
+              isFavorite: isFavorite,
+            );
+        return true;
+      },
+      fallbackErrorMessage: 'お気に入りの更新に失敗しました。',
+    );
+    return result ?? false;
+  }
+
   /// レシピを削除する。
   Future<bool> deleteRecipe(String recipeId) async {
     final result = await _runAction<bool>(

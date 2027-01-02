@@ -25,6 +25,16 @@ class _FakeRecipeRepository extends Fake implements RecipeRepository {
 
   final Future<void> Function(String uid, String recipeId)? onDelete;
   final List<String> deletedIds = [];
+  final List<({String recipeId, bool isFavorite})> favoriteUpdates = [];
+
+  @override
+  Future<void> updateRecipeFavorite(
+    String uid, {
+    required String recipeId,
+    required bool isFavorite,
+  }) async {
+    favoriteUpdates.add((recipeId: recipeId, isFavorite: isFavorite));
+  }
 
   @override
   Future<void> deleteRecipe(String uid, String recipeId) async {
@@ -309,5 +319,21 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('ハートアイコンタップでお気に入りを切り替えられる', (tester) async {
+    final fakeRepo = _FakeRecipeRepository();
+    await tester.pumpWidget(
+      _buildDetailTestApp(
+        recipeState: AsyncData(_sampleRecipe()),
+        repository: fakeRepo,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('お気に入り解除'));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepo.favoriteUpdates, [(recipeId: 'r1', isFavorite: false)]);
   });
 }

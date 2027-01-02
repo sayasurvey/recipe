@@ -171,6 +171,69 @@ class RecipeRepository {
     }
   }
 
+  /// レシピのお気に入り状態のみを部分更新する。
+  Future<void> updateRecipeFavorite(
+    String uid, {
+    required String recipeId,
+    required bool isFavorite,
+  }) async {
+    if (!isValidDocumentId(uid)) {
+      throw const RecipeFailure('ユーザーIDが不正です。');
+    }
+    if (!isValidDocumentId(recipeId)) {
+      throw const RecipeFailure('更新対象のレシピが見つかりません。');
+    }
+
+    try {
+      await _recipesCollection(uid).doc(recipeId).update({
+        'isFavorite': isFavorite,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    } on FirebaseException catch (e) {
+      throw _mapFirebaseException(e, fallback: 'お気に入りの更新に失敗しました。');
+    } catch (_) {
+      throw const RecipeFailure('お気に入りの更新に失敗しました。時間をおいて再試行してください。');
+    }
+  }
+
+  /// レシピの所属フォルダID一覧のみを部分更新する。
+  Future<void> updateRecipeFolders(
+    String uid, {
+    required String recipeId,
+    required List<String> folderIds,
+  }) async {
+    if (!isValidDocumentId(uid)) {
+      throw const RecipeFailure('ユーザーIDが不正です。');
+    }
+    if (!isValidDocumentId(recipeId)) {
+      throw const RecipeFailure('更新対象のレシピが見つかりません。');
+    }
+    final normalizedIds = folderIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (normalizedIds.length > Recipe.maxFolderIds) {
+      throw RecipeFailure('フォルダは${Recipe.maxFolderIds}件以内で指定してください。');
+    }
+    for (final folderId in normalizedIds) {
+      if (!isValidDocumentId(folderId)) {
+        throw const RecipeFailure('指定されたフォルダIDが不正です。');
+      }
+    }
+
+    try {
+      await _recipesCollection(uid).doc(recipeId).update({
+        'folderIds': normalizedIds,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    } on FirebaseException catch (e) {
+      throw _mapFirebaseException(e, fallback: 'フォルダ設定の更新に失敗しました。');
+    } catch (_) {
+      throw const RecipeFailure('フォルダ設定の更新に失敗しました。時間をおいて再試行してください。');
+    }
+  }
+
   /// レシピを削除する。
   Future<void> deleteRecipe(String uid, String recipeId) async {
     if (!isValidDocumentId(uid)) {

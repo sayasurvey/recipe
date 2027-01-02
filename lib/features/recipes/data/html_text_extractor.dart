@@ -1,6 +1,5 @@
 import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_parser.dart';
-import 'package:recipe_pocket/features/recipes/data/web_url_utils.dart';
 
 final RegExp _titleTagRegex = RegExp(
   r'<title\b[^>]*>([\s\S]*?)</title>',
@@ -36,25 +35,6 @@ String? extractHtmlTitle(String html, {Map<String, String>? metaMap}) {
     return null;
   }
   return nullableTrimmedText(decodeHtmlEntities(match.group(1)!));
-}
-
-/// HTML からプレビュー画像 URL（`og:image` / `twitter:image`）を抽出する。
-///
-/// 既に [extractMetaContents] を呼び出し済みの場合は [metaMap] を渡して重複走査を避ける。
-String? extractPreviewImageUrlFromHtml(
-  String html, {
-  Map<String, String>? metaMap,
-}) {
-  final resolvedMeta = metaMap ?? extractMetaContents(html);
-  final ogImage = resolvedMeta['og:image'];
-  if (ogImage != null) {
-    final valid = validateSafeImageUrl(ogImage);
-    if (valid != null) {
-      return valid;
-    }
-  }
-  final twitterImage = resolvedMeta['twitter:image'];
-  return validateSafeImageUrl(twitterImage);
 }
 
 /// HTML の `<head>...</head>` 範囲を返す。巨大 HTML や未終了タグに備えて先頭 64KB を上限に走査する。
@@ -364,100 +344,4 @@ bool _isValidUnicodeScalarValue(int? code) {
     return false;
   }
   return true;
-}
-
-final RegExp _imgTagRegex = RegExp(r'<img\b[^>]*>', caseSensitive: false);
-final RegExp _imgSrcAttrRegex = RegExp(
-  r'''\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))''',
-  caseSensitive: false,
-);
-final RegExp _recipeImageContainerRegex = RegExp(
-  r'''id\s*=\s*(?:"recipe_image"|'recipe_image'|recipe_image)''',
-  caseSensitive: false,
-);
-final RegExp _eagerOrHighPriorityRegex = RegExp(
-  r'''\b(?:fetchpriority\s*=\s*(?:"high"|'high'|high)|loading\s*=\s*(?:"eager"|'eager'|eager))''',
-  caseSensitive: false,
-);
-
-/// 動的 OGP 生成専用ホスト（例: `og-image.cookpad.com`）の画像 URL かどうかを判定する。
-bool isOgpGeneratorImageUrl(String? rawUrl) {
-  if (rawUrl == null || rawUrl.trim().isEmpty) {
-    return false;
-  }
-  final uri = Uri.tryParse(rawUrl.trim());
-  if (uri == null || uri.host.isEmpty) {
-    return false;
-  }
-  final host = uri.host.toLowerCase();
-  return host.startsWith('og-image.');
-}
-
-/// クックパッドの HTML からメイン料理写真 URL（`cpcdn.com/recipes/`）を抽出する。
-///
-/// JSON-LD の `image` には `og-image.cookpad.com`（横長 OGP 合成画像）が入っているため、
-/// 実際のメイン写真 `<img>` 要素から安全な料理写真 URL を取り出す。
-String? extractCookpadMainImageUrl(String html) {
-  // 1. id="recipe_image" コンテナ配下のメイン <img> を優先
-  final containerMatch = _recipeImageContainerRegex.firstMatch(html);
-  if (containerMatch != null) {
-    final start = containerMatch.start;
-    final end = (start + 4000).clamp(0, html.length);
-    final slice = html.substring(start, end);
-    final found = _findFirstCookpadRecipeImgSrc(slice);
-    if (found != null) {
-      return found;
-    }
-  }
-
-  // 2. fetchpriority="high" または loading="eager" が付いたレシピ画像 <img>
-  String? firstFallback;
-  for (final tagMatch in _imgTagRegex.allMatches(html)) {
-    final tag = tagMatch.group(0)!;
-    final candidate = _extractCookpadRecipeImgSrcFromTag(tag);
-    if (candidate == null) {
-      continue;
-    }
-    if (_eagerOrHighPriorityRegex.hasMatch(tag)) {
-      return candidate;
-    }
-    firstFallback ??= candidate;
-  }
-
-  // 3. 見つからない場合は最初に見つかった cpcdn.com/recipes/ 画像
-  return firstFallback;
-}
-
-String? _findFirstCookpadRecipeImgSrc(String htmlSlice) {
-  for (final tagMatch in _imgTagRegex.allMatches(htmlSlice)) {
-    final candidate = _extractCookpadRecipeImgSrcFromTag(tagMatch.group(0)!);
-    if (candidate != null) {
-      return candidate;
-    }
-  }
-  return null;
-}
-
-String? _extractCookpadRecipeImgSrcFromTag(String imgTag) {
-  final srcMatch = _imgSrcAttrRegex.firstMatch(imgTag);
-  if (srcMatch == null) {
-    return null;
-  }
-  final rawSrc = srcMatch.group(1) ?? srcMatch.group(2) ?? srcMatch.group(3);
-  if (rawSrc == null || rawSrc.trim().isEmpty) {
-    return null;
-  }
-  final decoded = decodeHtmlEntities(rawSrc.trim());
-  final uri = Uri.tryParse(decoded);
-  if (uri == null) {
-    return null;
-  }
-  final host = uri.host.toLowerCase();
-  if (!(host == 'cpcdn.com' || host.endsWith('.cpcdn.com'))) {
-    return null;
-  }
-  if (!uri.path.contains('/recipes/')) {
-    return null;
-  }
-  return validateSafeImageUrl(decoded);
 }

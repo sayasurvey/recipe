@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
+import 'package:recipe_pocket/features/recipes/data/cookpad_page_parser.dart';
 import 'package:recipe_pocket/features/recipes/data/html_text_extractor.dart';
 import 'package:recipe_pocket/features/recipes/data/json_ld_recipe_parser.dart';
 import 'package:recipe_pocket/features/recipes/data/lemon8_page_parser.dart';

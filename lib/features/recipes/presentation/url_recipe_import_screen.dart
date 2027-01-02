@@ -208,8 +208,8 @@ class _UrlRecipeImportScreenState extends ConsumerState<UrlRecipeImportScreen> {
               candidate: candidate,
               isBusy: state.isBusy,
               showSelectionCheckbox: false,
-              fallbackImageUrl: state.useSiteImageForThumbnail
-                  ? state.previewImageUrl
+              fallbackImageBytes: state.useSiteImageForThumbnail
+                  ? state.referenceImage?.bytes
                   : null,
               onToggleSelected: (_) {},
               onGenerateImage: _generateThumbnail,

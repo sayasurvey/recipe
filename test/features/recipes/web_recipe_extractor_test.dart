@@ -1052,5 +1052,78 @@ void main() {
         'https://img-global-jp.cpcdn.com/recipes/1716851/680x781cq80/photo.jpg',
       );
     });
+
+    test('id="recipe_image" がない場合は fetchpriority="high" / loading="eager" を優先する', () {
+      const html = '''
+      <html>
+        <body>
+          <img src="https://img-global-jp.cpcdn.com/recipes/111/400x400cq80/first.jpg" />
+          <img fetchpriority="high" src="https://img-global-jp.cpcdn.com/recipes/222/680x781cq80/high.jpg" />
+        </body>
+      </html>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(html),
+        'https://img-global-jp.cpcdn.com/recipes/222/680x781cq80/high.jpg',
+      );
+
+      const eagerHtml = '''
+      <html>
+        <body>
+          <img src="https://img-global-jp.cpcdn.com/recipes/111/400x400cq80/first.jpg" />
+          <img loading="eager" src="https://img-global-jp.cpcdn.com/recipes/333/680x781cq80/eager.jpg" />
+        </body>
+      </html>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(eagerHtml),
+        'https://img-global-jp.cpcdn.com/recipes/333/680x781cq80/eager.jpg',
+      );
+    });
+
+    test('優先属性もない場合は最初の cpcdn.com/recipes/ 画像にフォールバックする', () {
+      const html = '''
+      <html>
+        <body>
+          <img src="https://img-global-jp.cpcdn.com/steps/999/400x400cq80/step.jpg" />
+          <img src="https://img-global-jp.cpcdn.com/recipes/444/400x400cq80/fallback.jpg" />
+        </body>
+      </html>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(html),
+        'https://img-global-jp.cpcdn.com/recipes/444/400x400cq80/fallback.jpg',
+      );
+    });
+
+    test('別ホスト・/steps/・http://・プライベートIP・data-id・コメント/script 内は除外する', () {
+      const html = '''
+      <html>
+        <head>
+          <script>
+            var fake = '<div id="recipe_image"><img src="https://img-global-jp.cpcdn.com/recipes/1/photo.jpg" /></div>';
+          </script>
+          <style>/* <img src="https://img-global-jp.cpcdn.com/recipes/2/photo.jpg" /> */</style>
+        </head>
+        <body>
+          <!-- <div id="recipe_image"><img src="https://img-global-jp.cpcdn.com/recipes/3/photo.jpg" /></div> -->
+          <div data-id="recipe_image">
+            <img src="https://img-global-jp.cpcdn.com/recipes/4/wrong.jpg" />
+          </div>
+          <div id="recipe_image">
+            <img src="https://example.com/recipes/5/other_host.jpg" />
+            <img src="https://img-global-jp.cpcdn.com/steps/6/step.jpg" />
+            <img src="http://img-global-jp.cpcdn.com/recipes/7/insecure.jpg" />
+            <img src="https://127.0.0.1/recipes/8/private.jpg" />
+          </div>
+          <img fetchpriority="high" src="https://img-global-jp.cpcdn.com/recipes/9/valid.jpg" />
+        </body>
+      </html>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(html),
+        'https://img-global-jp.cpcdn.com/recipes/9/valid.jpg',
+      );
+    });
   });
 }

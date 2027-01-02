@@ -176,6 +176,7 @@ class _FakeRecipeRepository implements RecipeRepository {
   Recipe? createdRecipe;
   String? updatedImageUrl;
   RecipeImageSource? updatedImageSource;
+  String? updatedImagePrompt;
   Object? createError;
 
   @override
@@ -198,6 +199,7 @@ class _FakeRecipeRepository implements RecipeRepository {
   }) async {
     updatedImageUrl = imageUrl;
     updatedImageSource = imageSource;
+    updatedImagePrompt = imagePrompt;
   }
 
   @override
@@ -589,8 +591,8 @@ void main() {
     await tester.tap(find.text('URLからレシピを読み取る'));
     await tester.pumpAndSettle();
 
-    // 抽出時点では参照画像をダウンロードしていない（遅延取得）
-    expect(fetcher.referenceImageFetchCount, 0);
+    // 抽出完了時にプレビュー表示のため1回だけ先読み取得される
+    expect(fetcher.referenceImageFetchCount, 1);
 
     await tester.scrollUntilVisible(
       find.text('サイト・動画の画像をサムネに使う'),
@@ -612,7 +614,8 @@ void main() {
     await tester.tap(find.text('サムネを生成').first);
     await tester.pumpAndSettle();
 
-    expect(fetcher.referenceImageFetchCount, 0);
+    // スイッチ OFF 時は生成時に再取得せず referencePhotos が空になる
+    expect(fetcher.referenceImageFetchCount, 1);
     expect(ai.generateCallCount, 1);
     expect(ai.lastReferencePhotoCount, 0);
   });
@@ -1496,9 +1499,247 @@ void main() {
     await tester.tap(find.text('このレシピを登録'));
     await tester.pumpAndSettle();
 
-    expect(fetcher.referenceImageFetchCount, 0);
+    // 抽出時の先読み1回のみで、保存時には再取得・アップロードされない
+    expect(fetcher.referenceImageFetchCount, 1);
     expect(storage.uploadCount, 0);
     expect(repo.updatedImageUrl, isNull);
+  });
+
+  testWidgets('saveRecipe で元ページ画像取得失敗時はレシピ本体を登録し失敗通知を出す', (tester) async {
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://example.com/recipe',
+        site: SupportedRecipeSite.other,
+        previewImageUrl: 'https://example.com/dish.png',
+        structuredRecipe: Recipe(
+          id: '',
+          title: 'カレー',
+          sourceType: RecipeSourceType.web,
+          sourceUrl: 'https://example.com/recipe',
+          ingredients: [Ingredient(id: 'ing_1', name: '玉ねぎ', amount: '1個')],
+          steps: [RecipeStep(order: 1, instruction: '煮込む')],
+        ),
+      ),
+      referenceImage: null,
+    );
+    final repo = _FakeRecipeRepository();
+    final storage = _FakeRecipeImageStorage();
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: _FakeRecipeAiService(),
+        repository: repo,
+        storage: storage,
+        tracker: _FakeAiUsageTracker(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://example.com/recipe',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('このレシピを登録'));
+    await tester.pumpAndSettle();
+
+    expect(repo.createdRecipe?.title, 'カレー');
+    expect(storage.uploadCount, 0);
+    expect(find.text('詳細画面:recipe_new_1'), findsOneWidget);
+    expect(
+      find.text('レシピを登録しました（サムネ画像の保存に失敗しました。詳細画面から再設定できます）。'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('saveRecipe で AI サムネ生成済みの場合は aiGenerated + prompt が優先される', (
+    tester,
+  ) async {
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://example.com/recipe',
+        site: SupportedRecipeSite.other,
+        previewImageUrl: 'https://example.com/dish.png',
+        structuredRecipe: Recipe(
+          id: '',
+          title: '特製カレー',
+          sourceType: RecipeSourceType.web,
+          sourceUrl: 'https://example.com/recipe',
+          ingredients: [Ingredient(id: 'ing_1', name: '玉ねぎ', amount: '1個')],
+          steps: [RecipeStep(order: 1, instruction: '煮込む')],
+        ),
+      ),
+      referenceImage: RecipePhotoInput(
+        bytes: _tinyPngBytes,
+        mimeType: 'image/png',
+      ),
+    );
+    final repo = _FakeRecipeRepository();
+    final storage = _FakeRecipeImageStorage();
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: _FakeRecipeAiService(),
+        repository: repo,
+        storage: storage,
+        tracker: _FakeAiUsageTracker(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://example.com/recipe',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    final generateBtn = find.text('サムネを生成').first;
+    await tester.scrollUntilVisible(
+      generateBtn,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(generateBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(generateBtn);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('このレシピを登録'));
+    await tester.pumpAndSettle();
+
+    expect(fetcher.referenceImageFetchCount, 1);
+    expect(storage.uploadCount, 1);
+    expect(repo.updatedImageSource, RecipeImageSource.aiGenerated);
+    expect(repo.updatedImagePrompt, 'prompt for 特製カレー');
+  });
+
+  testWidgets('フォームで編集経由で戻った際に未生成・スイッチ ON なら元ページ画像が userPhoto で保存される', (
+    tester,
+  ) async {
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://example.com/recipe',
+        site: SupportedRecipeSite.other,
+        previewImageUrl: 'https://example.com/dish.png',
+        structuredRecipe: Recipe(
+          id: '',
+          title: 'フォーム保存カレー',
+          sourceType: RecipeSourceType.web,
+          sourceUrl: 'https://example.com/recipe',
+          ingredients: [Ingredient(id: 'ing_1', name: '玉ねぎ', amount: '1個')],
+          steps: [RecipeStep(order: 1, instruction: '煮込む')],
+        ),
+      ),
+      referenceImage: RecipePhotoInput(
+        bytes: _tinyPngBytes,
+        mimeType: 'image/png',
+      ),
+    );
+    final repo = _FakeRecipeRepository();
+    final storage = _FakeRecipeImageStorage();
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: _FakeRecipeAiService(),
+        repository: repo,
+        storage: storage,
+        tracker: _FakeAiUsageTracker(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://example.com/recipe',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    final editBtn = find.text('フォームで編集');
+    await tester.scrollUntilVisible(
+      editBtn,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(editBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(editBtn);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('編集フォーム保存して戻る'));
+    await tester.pumpAndSettle();
+
+    expect(fetcher.referenceImageFetchCount, 1);
+    expect(storage.uploadCount, 1);
+    expect(repo.updatedImageSource, RecipeImageSource.userPhoto);
+    expect(repo.updatedImagePrompt, isNull);
+  });
+
+  testWidgets('フォームで編集経由で戻った際に元ページ画像取得失敗時は SnackBar で通知する', (
+    tester,
+  ) async {
+    final fetcher = _FakeWebRecipeFetcher(
+      result: const FetchedWebRecipeData(
+        sourceUrl: 'https://example.com/recipe',
+        site: SupportedRecipeSite.other,
+        previewImageUrl: 'https://example.com/dish.png',
+        structuredRecipe: Recipe(
+          id: '',
+          title: 'フォーム保存失敗カレー',
+          sourceType: RecipeSourceType.web,
+          sourceUrl: 'https://example.com/recipe',
+          ingredients: [Ingredient(id: 'ing_1', name: '玉ねぎ', amount: '1個')],
+          steps: [RecipeStep(order: 1, instruction: '煮込む')],
+        ),
+      ),
+      referenceImage: null,
+    );
+    final repo = _FakeRecipeRepository();
+    final storage = _FakeRecipeImageStorage();
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        fetcher: fetcher,
+        aiService: _FakeRecipeAiService(),
+        repository: repo,
+        storage: storage,
+        tracker: _FakeAiUsageTracker(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://example.com/recipe',
+    );
+    await tester.tap(find.text('URLからレシピを読み取る'));
+    await tester.pumpAndSettle();
+
+    final editBtn = find.text('フォームで編集');
+    await tester.scrollUntilVisible(
+      editBtn,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(editBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(editBtn);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('編集フォーム保存して戻る'));
+    await tester.pumpAndSettle();
+
+    expect(storage.uploadCount, 0);
+    expect(
+      find.text('レシピを登録しましたが、元ページの画像を取得できませんでした。 レシピ詳細画面からサムネを設定できます。'),
+      findsOneWidget,
+    );
   });
 }
 

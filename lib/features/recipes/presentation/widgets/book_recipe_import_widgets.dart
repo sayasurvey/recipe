@@ -1,8 +1,8 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
-import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_import_helpers.dart';
 
@@ -127,7 +127,7 @@ class ExtractedRecipeCard extends StatelessWidget {
     required this.onGenerateImage,
     required this.onEditInForm,
     this.showSelectionCheckbox = true,
-    this.fallbackImageUrl,
+    this.fallbackImageBytes,
   });
 
   final ExtractedCandidateState candidate;
@@ -137,8 +137,8 @@ class ExtractedRecipeCard extends StatelessWidget {
   final VoidCallback onEditInForm;
   final bool showSelectionCheckbox;
 
-  /// AI サムネ未生成時に表示する外部画像 URL（料理画像や動画サムネなど）。
-  final String? fallbackImageUrl;
+  /// AI サムネ未生成時に表示する元ページの画像バイト列（`fetchReferenceImage` 経由で検証・取得済み）。
+  final Uint8List? fallbackImageBytes;
 
   Widget _buildPlaceholderIcon(ColorScheme colorScheme) {
     return Container(
@@ -167,13 +167,12 @@ class ExtractedRecipeCard extends StatelessWidget {
         gaplessPlayback: true,
       );
     }
-    if (isSafeImageUrl(fallbackImageUrl)) {
-      return CachedNetworkImage(
-        imageUrl: fallbackImageUrl!,
+    if (fallbackImageBytes != null && fallbackImageBytes!.isNotEmpty) {
+      return Image.memory(
+        fallbackImageBytes!,
         fit: BoxFit.cover,
-        memCacheWidth: 252,
-        placeholder: (_, _) => _buildPlaceholderIcon(colorScheme),
-        errorWidget: (_, _, _) => _buildPlaceholderIcon(colorScheme),
+        cacheWidth: 252,
+        gaplessPlayback: true,
       );
     }
     return _buildPlaceholderIcon(colorScheme);

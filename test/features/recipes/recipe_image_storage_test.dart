@@ -1,13 +1,20 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
+import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
+import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_storage.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
+import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
 
 /// 最小 PNG マジックバイト列。
 final Uint8List _validPngBytes = Uint8List.fromList([
@@ -691,6 +698,103 @@ void main() {
       );
     });
   });
+
+  group('RecipeImageUpdater', () {
+    test('userPhoto 指定時は saveGeneratedThumbnail / createRecipeWithOptionalThumbnail で imagePrompt を null にする', () async {
+      final repo = _RecordingRecipeRepository();
+      final storage = _FakeRecipeImageStorage();
+      final container = ProviderContainer(
+        overrides: [
+          authStateChangesProvider.overrideWith(
+            (ref) => Stream.value(_FakeAuthUser()),
+          ),
+          recipeRepositoryProvider.overrideWithValue(repo),
+          recipeImageStorageProvider.overrideWithValue(storage),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final sub = container.listen(authStateChangesProvider, (_, _) {});
+      addTearDown(sub.close);
+      await container.read(authStateChangesProvider.future);
+
+      final updater = container.read(recipeImageUpdaterProvider);
+      const recipe = Recipe(
+        id: 'r1',
+        title: 'テスト',
+        sourceType: RecipeSourceType.web,
+      );
+
+      await updater.saveGeneratedThumbnail(
+        recipe: recipe,
+        bytes: _validPngBytes,
+        mimeType: 'image/png',
+        prompt: 'should-be-null',
+        imageSource: RecipeImageSource.userPhoto,
+      );
+      expect(repo.lastImageSource, RecipeImageSource.userPhoto);
+      expect(repo.lastImagePrompt, isNull);
+
+      await updater.createRecipeWithOptionalThumbnail(
+        recipe: recipe,
+        thumbnail: GeneratedRecipeImage(
+          bytes: _validPngBytes,
+          mimeType: 'image/png',
+          prompt: 'should-also-be-null',
+        ),
+        imageSource: RecipeImageSource.userPhoto,
+      );
+      expect(repo.lastImageSource, RecipeImageSource.userPhoto);
+      expect(repo.lastImagePrompt, isNull);
+    });
+  });
+}
+
+class _FakeAuthUser extends Fake implements User {
+  @override
+  String get uid => 'u1';
+}
+
+class _FakeRecipeImageStorage implements RecipeImageStorage {
+  @override
+  Future<UploadedRecipeImage> uploadRecipeImage({
+    required String uid,
+    required String recipeId,
+    required Uint8List bytes,
+    required String mimeType,
+  }) async {
+    return UploadedRecipeImage(
+      downloadUrl: 'https://example.com/$recipeId.png',
+      storagePath: 'users/$uid/recipes/$recipeId.png',
+    );
+  }
+
+  @override
+  Future<void> deleteByPath(String storagePath, {required String ownerUid}) async {}
+}
+
+class _RecordingRecipeRepository implements RecipeRepository {
+  RecipeImageSource? lastImageSource;
+  String? lastImagePrompt;
+
+  @override
+  Future<String> createRecipe(String uid, Recipe recipe) async => 'created_1';
+
+  @override
+  Future<void> updateRecipeImage(
+    String uid, {
+    required String recipeId,
+    required String imageUrl,
+    required String imageStoragePath,
+    required RecipeImageSource imageSource,
+    String? imagePrompt,
+  }) async {
+    lastImageSource = imageSource;
+    lastImagePrompt = imagePrompt;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _FakeFirebaseStorage implements FirebaseStorage {

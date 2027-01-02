@@ -1204,6 +1204,69 @@ void main() {
         'https://img-global-jp.cpcdn.com/recipes/1716851/680x781cq80/photo.jpg',
       );
     });
+
+    test('JSON-LD を持たないクックパッド HTML でも extractCookpadMainImageUrl が使われる', () async {
+      const html = '''
+      <html>
+        <head><title>親子丼</title></head>
+        <body>
+          <div id="recipe_image">
+            <img src="https://img-global-jp.cpcdn.com/recipes/555/680x781cq80/photo.jpg" />
+          </div>
+          <p>鶏もも肉 200g を煮る</p>
+        </body>
+      </html>
+      ''';
+      final client = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html; charset=utf-8',
+          bodyBytes: utf8.encode(html),
+        ),
+      );
+      final fetcher = _createFetcher(client);
+      final data = await fetcher.fetchRecipePage(
+        'https://cookpad.com/jp/recipes/555',
+      );
+      expect(data.structuredRecipe, isNull);
+      expect(
+        data.previewImageUrl,
+        'https://img-global-jp.cpcdn.com/recipes/555/680x781cq80/photo.jpg',
+      );
+    });
+
+    test('クックパッド以外で JSON-LD image が og-image.* の場合は og:image にフォールバックせず null になる', () async {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:image" content="https://example.com/fallback-og.jpg">
+          <script type="application/ld+json">
+          {
+            "@type": "Recipe",
+            "name": "テストスープ",
+            "image": "https://og-image.example.com/recipe/123",
+            "recipeIngredient": ["水 500ml"],
+            "recipeInstructions": ["沸かす"]
+          }
+          </script>
+        </head>
+        <body></body>
+      </html>
+      ''';
+      final client = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html; charset=utf-8',
+          bodyBytes: utf8.encode(html),
+        ),
+      );
+      final fetcher = _createFetcher(client);
+      final data = await fetcher.fetchRecipePage(
+        'https://example.com/recipe/123',
+      );
+      expect(data.site, SupportedRecipeSite.other);
+      expect(data.previewImageUrl, isNull);
+    });
   });
 }
 

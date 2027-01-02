@@ -11,9 +11,15 @@ final RegExp _headTagRegex = RegExp(
   caseSensitive: false,
 );
 final RegExp _whitespaceRunRegex = RegExp(r'[ \t\r\f\v]+');
+final RegExp _lineBreakRegex = RegExp(r'[\r\n]+');
 final RegExp _htmlEntityRegex = RegExp(
   r'&(?:#(\d+)|#x([0-9a-fA-F]+)|([A-Za-z][A-Za-z0-9]*));',
 );
+
+/// 単一行フィールド内の改行を空白に正規化する（ラベル偽装対策）。
+String collapseLineBreaks(String value) {
+  return value.replaceAll(_lineBreakRegex, ' ').trim();
+}
 
 /// HTML から `<title>` または `og:title` を抽出する。
 ///

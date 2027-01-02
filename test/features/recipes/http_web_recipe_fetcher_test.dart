@@ -1022,6 +1022,148 @@ void main() {
         ),
       );
     });
+
+    test('Lemon8 短縮URLをリダイレクト追従して __remixContext から抽出できる', () async {
+      final remixJson = jsonEncode({
+        'state': {
+          'loaderData': {
+            r'routes/$user_link_name_.$article_id': {
+              r'$ArticleDetail+7267100127142216197': {
+                'title': '豆乳スープの冷やし担々麺',
+                'author': {'nickName': 'uto’s kitchen'},
+                'content': '<p>【材料】</p><p>中華麺 2玉</p><p>豆乳 300ml</p>',
+                'largeImage': {
+                  'url': 'https://p16-lemon8-sign-sg.tiktokcdn.com/cover.webp',
+                },
+              },
+            },
+          },
+        },
+      });
+      final encoded = Uri.encodeComponent(remixJson);
+      final client = _FakeHttpClient((uri) async {
+        if (uri.host == 's.lemon8-app.com') {
+          return _FakeHttpClientResponse(
+            statusCode: HttpStatus.movedPermanently,
+            location:
+                'https://www.lemon8-app.com/utosh/7267100127142216197?region=jp',
+          );
+        }
+        return _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html; charset=utf-8',
+          bodyBytes: utf8.encode(
+            '<html><head><meta property="og:description" content="Lemon8で投稿全体を表示"></head>'
+            '<body><script type="application/json" data-ttark="__remixContext">$encoded</script></body></html>',
+          ),
+        );
+      });
+
+      final fetcher = _createFetcher(client);
+      final data = await fetcher.fetchRecipePage(
+        'https://s.lemon8-app.com/al/GghQkNkpFZR',
+      );
+
+      expect(client.requestedUris, hasLength(2));
+      expect(client.requestedUris.last.host, 'www.lemon8-app.com');
+      expect(data.site, SupportedRecipeSite.lemon8);
+      expect(data.sourceUrl, 'https://s.lemon8-app.com/al/GghQkNkpFZR');
+      expect(data.pageTitle, '豆乳スープの冷やし担々麺');
+      expect(data.cleanedText, contains('中華麺 2玉'));
+      expect(data.cleanedText, contains('豆乳 300ml'));
+      expect(data.description, isNot(contains('Lemon8で投稿全体を表示')));
+      expect(
+        data.previewImageUrl,
+        'https://p16-lemon8-sign-sg.tiktokcdn.com/cover.webp',
+      );
+    });
+
+    test('別ドメインから Lemon8 へリダイレクトした場合も最終 URL で Lemon8 として解析する', () async {
+      final remixJson = jsonEncode({
+        'state': {
+          'loaderData': {
+            r'routes/$user_link_name_.$article_id': {
+              r'$ArticleDetail+111111': {
+                'title': '別の記事',
+                'content': '<p>誤抽出</p>',
+              },
+              r'$ArticleDetail+7267100127142216197': {
+                'title': 'リダイレクト後の記事',
+                'content': '<p>にんじん 1本</p>',
+              },
+            },
+          },
+        },
+      });
+      final client = _FakeHttpClient((uri) async {
+        if (uri.host == 'short.example.com') {
+          return _FakeHttpClientResponse(
+            statusCode: HttpStatus.found,
+            location: 'https://www.lemon8-app.com/utosh/7267100127142216197',
+          );
+        }
+        return _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html; charset=utf-8',
+          bodyBytes: utf8.encode(
+            '<html><body><script data-ttark="__remixContext">$remixJson</script></body></html>',
+          ),
+        );
+      });
+
+      final fetcher = _createFetcher(client);
+      final data = await fetcher.fetchRecipePage(
+        'https://short.example.com/abc',
+      );
+
+      expect(data.site, SupportedRecipeSite.lemon8);
+      expect(data.pageTitle, 'リダイレクト後の記事');
+      expect(data.cleanedText, contains('にんじん 1本'));
+      expect(data.cleanedText, isNot(contains('誤抽出')));
+    });
+
+    test('Lemon8 ページからテキストが抽出できない場合は empty_content を投げる', () async {
+      final client = _FakeHttpClient((_) async {
+        return _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html; charset=utf-8',
+          bodyBytes: utf8.encode(
+            '<html><head><meta property="og:description" content="Lemon8で投稿全体を表示"></head><body></body></html>',
+          ),
+        );
+      });
+
+      final fetcher = _createFetcher(client);
+      await expectLater(
+        () => fetcher.fetchRecipePage('https://www.lemon8-app.com/u/123456'),
+        throwsA(
+          isA<WebRecipeExtractorFailure>().having(
+            (e) => e.code,
+            'code',
+            WebRecipeErrorCode.emptyContent,
+          ),
+        ),
+      );
+    });
+
+    test('Lemon8 で HTML フォールバックした際は UI ノイズを description に含めない', () async {
+      final client = _FakeHttpClient((_) async {
+        return _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html; charset=utf-8',
+          bodyBytes: utf8.encode(
+            '<html><head><meta property="og:description" content="Lemon8で投稿全体を表示"></head>'
+            '<body><div>アプリを開く</div></body></html>',
+          ),
+        );
+      });
+
+      final fetcher = _createFetcher(client);
+      final data = await fetcher.fetchRecipePage(
+        'https://www.lemon8-app.com/u/123456',
+      );
+      expect(data.description, isNull);
+    });
   });
 }
 

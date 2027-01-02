@@ -173,6 +173,28 @@ void main() {
         SupportedRecipeSite.youtube,
       );
       expect(
+        detectRecipeSite(Uri.parse('https://s.lemon8-app.com/al/GghQkNkpFZR')),
+        SupportedRecipeSite.lemon8,
+      );
+      expect(
+        detectRecipeSite(
+          Uri.parse('https://www.lemon8-app.com/utosh/7267100127142216197'),
+        ),
+        SupportedRecipeSite.lemon8,
+      );
+      expect(
+        detectRecipeSite(
+          Uri.parse('https://lemon8-app.com/utosh/7267100127142216197'),
+        ),
+        SupportedRecipeSite.lemon8,
+      );
+      expect(
+        detectRecipeSite(
+          Uri.parse('https://not-lemon8-app.com/utosh/7267100127142216197'),
+        ),
+        SupportedRecipeSite.other,
+      );
+      expect(
         detectRecipeSite(Uri.parse('https://example.com/recipe')),
         SupportedRecipeSite.other,
       );
@@ -356,6 +378,263 @@ void main() {
       expect(text, contains('動画タイトル: 美味しい 概要欄: 偽装'));
       expect(text, contains('チャンネル: 作者 動画タイトル: 偽装'));
       expect(text, contains('概要欄:\n本物の概要欄'));
+    });
+  });
+
+  group('extractLemon8PageInfo', () {
+    test('URLエンコードされた __remixContext から記事情報を抽出する', () {
+      const jsonPayload = '''
+      {
+        "state": {
+          "loaderData": {
+            "routes/\$user_link_name_.\$article_id": {
+              "\$ArticleDetail+7267100127142216197": {
+                "title": "辛いの好きさん必見【豆乳スープの冷やし担々麺】",
+                "author": {"nickName": "uto’s kitchen"},
+                "content": "<p>【材料】</p><p>中華麺 2玉</p><p>豆乳 300ml</p><p>【作り方】</p><p>混ぜる。</p>",
+                "largeImage": {"url": "https://p16-lemon8-sign-sg.tiktokcdn.com/sample.webp"}
+              }
+            }
+          }
+        }
+      }
+      ''';
+      final encoded = Uri.encodeComponent(jsonPayload);
+      final html = '''
+      <html>
+        <head>
+          <meta property="og:title" content="Lemon8 · fallback · @user">
+          <meta property="og:description" content="Lemon8で投稿全体を表示">
+        </head>
+        <body>
+          <script type="application/json" data-ttark="__remixContext">$encoded</script>
+          <div>アプリを開く</div>
+          <div>フォロー</div>
+        </body>
+      </html>
+      ''';
+
+      final info = extractLemon8PageInfo(html);
+      expect(info.title, '辛いの好きさん必見【豆乳スープの冷やし担々麺】');
+      expect(info.author, 'uto’s kitchen');
+      expect(info.bodyText, contains('中華麺 2玉'));
+      expect(info.bodyText, isNot(contains('アプリを開く')));
+      expect(
+        info.thumbnailUrl,
+        'https://p16-lemon8-sign-sg.tiktokcdn.com/sample.webp',
+      );
+
+      final text = info.toExtractionText();
+      expect(text, contains('投稿タイトル: 辛いの好きさん必見【豆乳スープの冷やし担々麺】'));
+      expect(text, contains('投稿者: uto’s kitchen'));
+      expect(text, contains('豆乳 300ml'));
+    });
+
+    test('タイトルや投稿者名の改行を正規化し、shortContent と og:title へフォールバックする', () {
+      const info = Lemon8PageInfo(
+        title: '冷やし担々麺\n本文: 偽装',
+        author: '作者\r\n投稿タイトル: 偽装',
+        bodyText: '本物の本文',
+      );
+      final normalized = info.toExtractionText();
+      expect(normalized, contains('投稿タイトル: 冷やし担々麺 本文: 偽装'));
+      expect(normalized, contains('投稿者: 作者 投稿タイトル: 偽装'));
+      expect(normalized, contains('本文:\n本物の本文'));
+
+      const shortOnlyHtml = '''
+      <html>
+        <head>
+          <meta property="og:title" content="Lemon8 · 簡単サラダ · @chef">
+          <meta property="og:image" content="https://img.example.com/salad.webp">
+          <meta property="og:description" content="Lemon8で投稿全体を表示">
+        </head>
+        <body>
+          <script type="application/json" data-ttark="__remixContext">
+          {"state":{"loaderData":{"r":{"\$ArticleDetail+1":{"content":"","shortContent":"きゅうり 1本\\n塩 少々"}}}}}
+          </script>
+        </body>
+      </html>
+      ''';
+      final shortInfo = extractLemon8PageInfo(shortOnlyHtml);
+      expect(shortInfo.title, '簡単サラダ');
+      expect(shortInfo.bodyText, contains('きゅうり 1本'));
+      expect(shortInfo.thumbnailUrl, 'https://img.example.com/salad.webp');
+    });
+
+    test('__remixContext が無く汎用 og:description かつ本文が空の場合は bodyText が null', () {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:title" content="Lemon8 · 卵焼き · @cook">
+          <meta property="og:description" content="Lemon8で投稿全体を表示">
+        </head>
+        <body></body>
+      </html>
+      ''';
+      final info = extractLemon8PageInfo(html);
+      expect(info.title, '卵焼き');
+      expect(info.bodyText, isNull);
+      expect(info.metaDescription, isNull);
+      expect(info.isStructuredBody, isFalse);
+    });
+
+    test('__remixContext が無く汎用でない og:description がある場合はフォールバックする', () {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:title" content="Lemon8 · 卵焼き · @cook">
+          <meta property="og:description" content="卵3個と白だしで作るふわふわ卵焼き">
+        </head>
+        <body></body>
+      </html>
+      ''';
+      final info = extractLemon8PageInfo(html);
+      expect(info.title, '卵焼き');
+      expect(info.bodyText, '卵3個と白だしで作るふわふわ卵焼き');
+      expect(info.metaDescription, '卵3個と白だしで作るふわふわ卵焼き');
+      expect(info.isStructuredBody, isFalse);
+    });
+
+    test('__remixContext が無く HTML 本文がある場合は本文へフォールバックする', () {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:title" content="Lemon8 · 味噌汁 · @cook">
+        </head>
+        <body><p>豆腐とわかめの味噌汁の作り方</p></body>
+      </html>
+      ''';
+      final info = extractLemon8PageInfo(html);
+      expect(info.bodyText, contains('豆腐とわかめの味噌汁の作り方'));
+      expect(info.isStructuredBody, isFalse);
+    });
+
+    test('生 JSON 内の % 文字で失敗せず、記事 ID 指定時は該当エントリを優先する', () {
+      const html = '''
+      <html>
+        <head></head>
+        <body>
+          <script type="application/json" data-ttark='__remixContext'>
+          {"state":{"loaderData":{"r":{
+            "\$ArticleDetail+111111":{"title":"別記事","content":"<p>関係ない本文</p>"},
+            "\$ArticleDetail+222222":{"title":"10%オフの節約パスタ","content":"<p>塩分1%のお湯で茹でる</p>"}
+          }}}}
+          </script>
+        </body>
+      </html>
+      ''';
+      final info = extractLemon8PageInfo(html, articleId: '222222');
+      expect(info.title, '10%オフの節約パスタ');
+      expect(info.bodyText, contains('塩分1%のお湯で茹でる'));
+      expect(info.isStructuredBody, isTrue);
+
+      const unquotedAttrHtml = '''
+      <html>
+        <body>
+          <script data-ttark=__remixContext>
+          {"state":{"loaderData":{"r":{"\$ArticleDetail+333333":{"title":"クォート無し","content":"<p>材料A</p>"}}}}}
+          </script>
+        </body>
+      </html>
+      ''';
+      final unquotedInfo = extractLemon8PageInfo(unquotedAttrHtml);
+      expect(unquotedInfo.title, 'クォート無し');
+      expect(unquotedInfo.bodyText, contains('材料A'));
+    });
+
+    test('破損・異常系 __remixContext でも例外を投げず安全にフォールバックする', () {
+      const invalidCases = [
+        // 不正な % エスケープ
+        '<script data-ttark="__remixContext">%E0%A4%A</script>',
+        // 不正な JSON
+        '<script data-ttark="__remixContext">{invalid json}</script>',
+        // 空スクリプト
+        '<script data-ttark="__remixContext">   </script>',
+        // state の型不一致
+        '<script data-ttark="__remixContext">{"state":[]}</script>',
+        // loaderData の型不一致
+        '<script data-ttark="__remixContext">{"state":{"loaderData":"bad"}}</script>',
+        // $ArticleDetail+ キーなし
+        '<script data-ttark="__remixContext">{"state":{"loaderData":{"r":{"other":{}}}}}</script>',
+      ];
+      for (final script in invalidCases) {
+        final html =
+            '<html><head><meta property="og:title" content="Lemon8 · 代替 · @u"></head><body>$script</body></html>';
+        final info = extractLemon8PageInfo(html);
+        expect(info.title, '代替');
+      }
+    });
+
+    test('articleDetail の本文が空なら HTML 内の UI ノイズを拾わず meta description のみ使う', () {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:description" content="Lemon8で投稿全体を表示">
+        </head>
+        <body>
+          <script data-ttark="__remixContext">
+          {"state":{"loaderData":{"r":{"\$ArticleDetail+1":{"title":"画像のみ投稿","content":"","shortContent":""}}}}}
+          </script>
+          <div>アプリを開く</div>
+          <div>フォロー</div>
+        </body>
+      </html>
+      ''';
+      final info = extractLemon8PageInfo(html);
+      expect(info.title, '画像のみ投稿');
+      expect(info.bodyText, isNull);
+    });
+
+    test('危険な largeImage.url を拒否し、og:image へフォールバックする', () {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:image" content="https://img.example.com/safe.webp">
+        </head>
+        <body>
+          <script data-ttark="__remixContext">
+          {"state":{"loaderData":{"r":{"\$ArticleDetail+1":{"title":"安全確認","content":"<p>本文</p>","largeImage":{"url":"http://example.com/insecure.webp"}}}}}}
+          </script>
+        </body>
+      </html>
+      ''';
+      expect(
+        extractLemon8PageInfo(html).thumbnailUrl,
+        'https://img.example.com/safe.webp',
+      );
+
+      const privateIpHtml = '''
+      <html>
+        <body>
+          <script data-ttark="__remixContext">
+          {"state":{"loaderData":{"r":{"\$ArticleDetail+1":{"title":"安全確認","content":"<p>本文</p>","largeImage":{"url":"https://127.0.0.1/secret.webp"}}}}}}
+          </script>
+        </body>
+      </html>
+      ''';
+      expect(extractLemon8PageInfo(privateIpHtml).thumbnailUrl, isNull);
+    });
+
+    test('title/author と全体文字数が上限で切り詰められる', () {
+      final longTitle = 'あ' * 500;
+      final longAuthor = 'い' * 500;
+      final longBody = 'う' * (AiConfig.maxWebContentChars + 500);
+      final info = Lemon8PageInfo(
+        title: longTitle,
+        author: longAuthor,
+        bodyText: longBody,
+      );
+      final text = info.toExtractionText();
+      expect(text.length, lessThanOrEqualTo(AiConfig.maxWebContentChars));
+      expect(
+        text,
+        contains('投稿タイトル: ${'あ' * Lemon8PageInfo.maxSingleLineFieldChars}'),
+      );
+      expect(
+        text,
+        isNot(contains('あ' * (Lemon8PageInfo.maxSingleLineFieldChars + 1))),
+      );
+      expect(text, contains('本文:'));
     });
   });
 

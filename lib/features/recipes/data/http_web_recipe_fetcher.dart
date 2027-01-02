@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/html_text_extractor.dart';
 import 'package:recipe_pocket/features/recipes/data/json_ld_recipe_parser.dart';
+import 'package:recipe_pocket/features/recipes/data/lemon8_page_parser.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_parser.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
@@ -146,18 +147,33 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
       return _fetchYouTubeRecipe(uri, normalizedUrl);
     }
 
-    final html = await _getStringWithRedirects(
+    final fetched = await _getStringWithRedirects(
       uri,
       timeout: fetchTimeout,
       maxBytes: AiConfig.maxWebHtmlBytes,
     );
+    final html = fetched.body;
+    final resolvedSite = detectRecipeSite(fetched.finalUri);
+    final lemon8ArticleId = resolvedSite == SupportedRecipeSite.lemon8
+        ? extractLemon8ArticleId(fetched.finalUri)
+        : null;
 
     // 巨大 HTML による UI ジャンクを防ぐため、閾値以上の場合のみバックグラウンド Isolate で解析する
     final parsed = html.length >= _isolateParseThresholdChars
         ? await Isolate.run(
-            () => _parseWebHtml(html, normalizedUrl: normalizedUrl, site: site),
+            () => _parseWebHtml(
+              html,
+              normalizedUrl: normalizedUrl,
+              site: resolvedSite,
+              lemon8ArticleId: lemon8ArticleId,
+            ),
           )
-        : _parseWebHtml(html, normalizedUrl: normalizedUrl, site: site);
+        : _parseWebHtml(
+            html,
+            normalizedUrl: normalizedUrl,
+            site: resolvedSite,
+            lemon8ArticleId: lemon8ArticleId,
+          );
     if (parsed == null) {
       throw const WebRecipeExtractorFailure(
         'ページからテキストを取得できませんでした。別のURLをお試しください。',
@@ -184,11 +200,12 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
       'hl': 'ja',
     });
 
-    final html = await _getStringWithRedirects(
+    final fetched = await _getStringWithRedirects(
       canonicalWatchUri,
       timeout: fetchTimeout,
       maxBytes: AiConfig.maxWebHtmlBytes,
     );
+    final html = fetched.body;
     var info = html.length >= _isolateParseThresholdChars
         ? await Isolate.run(
             () => extractYouTubePageInfo(html, videoId: videoId),
@@ -236,12 +253,12 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
         'url': watchUrl,
         'format': 'json',
       });
-      final raw = await _getStringWithRedirects(
+      final fetched = await _getStringWithRedirects(
         oembedUri,
         timeout: AiConfig.webImageFetchTimeout,
         maxBytes: AiConfig.maxYouTubeOEmbedBytes,
       );
-      final map = tryDecodeJsonWithEntities(raw);
+      final map = tryDecodeJsonWithEntities(fetched.body);
       if (map is! Map<String, dynamic>) {
         return null;
       }
@@ -287,7 +304,7 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
     }
   }
 
-  Future<String> _getStringWithRedirects(
+  Future<({String body, Uri finalUri})> _getStringWithRedirects(
     Uri uri, {
     required Duration timeout,
     required int maxBytes,
@@ -309,7 +326,10 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
       headerCharset: result.charset,
       bytes: result.bytes,
     );
-    return utf8.decode(result.bytes, allowMalformed: true);
+    return (
+      body: utf8.decode(result.bytes, allowMalformed: true),
+      finalUri: result.finalUri,
+    );
   }
 
   /// `Content-Type` や HTML 先頭の `<meta charset>` が明示的に非 UTF-8 を指す場合はエラーとする。
@@ -530,7 +550,8 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
     unawaited(subscription.cancel());
   }
 
-  Future<({Uint8List bytes, String? charset})> _getBytesWithRedirects(
+  Future<({Uint8List bytes, String? charset, Uri finalUri})>
+  _getBytesWithRedirects(
     Uri initialUri, {
     required Duration timeout,
     required int maxBytes,
@@ -637,7 +658,11 @@ class HttpWebRecipeFetcher implements WebRecipeFetcher {
           stopwatch: stopwatch,
           totalTimeout: timeout,
         );
-        return (bytes: bytes, charset: contentTypeHeader?.charset);
+        return (
+          bytes: bytes,
+          charset: contentTypeHeader?.charset,
+          finalUri: currentUri,
+        );
       }
 
       throw const WebRecipeExtractorFailure(
@@ -672,8 +697,32 @@ FetchedWebRecipeData? _parseWebHtml(
   String html, {
   required String normalizedUrl,
   required SupportedRecipeSite site,
+  String? lemon8ArticleId,
 }) {
   final metaMap = extractMetaContents(html);
+  if (site == SupportedRecipeSite.lemon8) {
+    final info = extractLemon8PageInfo(
+      html,
+      metaMap: metaMap,
+      articleId: lemon8ArticleId,
+    );
+    final text = info.toExtractionText();
+    if (text.isEmpty) {
+      return null;
+    }
+    return FetchedWebRecipeData(
+      sourceUrl: normalizedUrl,
+      site: site,
+      description: truncateNullableText(
+        info.isStructuredBody ? info.bodyText : info.metaDescription,
+        AiConfig.maxDescriptionLength,
+      ),
+      previewImageUrl: info.thumbnailUrl,
+      cleanedText: text,
+      pageTitle: info.title ?? extractHtmlTitle(html, metaMap: metaMap),
+    );
+  }
+
   final jsonLd = parseJsonLdRecipeFromHtml(html, sourceUrl: normalizedUrl);
   if (jsonLd != null) {
     return FetchedWebRecipeData(

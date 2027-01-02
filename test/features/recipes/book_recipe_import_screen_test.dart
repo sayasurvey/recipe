@@ -122,6 +122,7 @@ class _FakeRecipeImageUpdater extends Fake implements RecipeImageUpdater {
     required Uint8List bytes,
     required String mimeType,
     required String prompt,
+    RecipeImageSource imageSource = RecipeImageSource.aiGenerated,
   }) async {
     savedThumbnailCallCount++;
     if (attachThumbnailError != null) {
@@ -138,6 +139,7 @@ class _FakeRecipeImageUpdater extends Fake implements RecipeImageUpdater {
   Future<CreatedRecipeResult> createRecipeWithOptionalThumbnail({
     required Recipe recipe,
     GeneratedRecipeImage? thumbnail,
+    RecipeImageSource imageSource = RecipeImageSource.aiGenerated,
   }) async {
     callCount++;
     if (failAll || (failOnCallIndex != null && callCount == failOnCallIndex)) {
@@ -1217,6 +1219,7 @@ class _DelayedThumbnailUpdater extends Fake implements RecipeImageUpdater {
     required Uint8List bytes,
     required String mimeType,
     required String prompt,
+    RecipeImageSource imageSource = RecipeImageSource.aiGenerated,
   }) {
     return completer.future;
   }

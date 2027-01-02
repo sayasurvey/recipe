@@ -84,6 +84,7 @@ class RecipeImageUpdater {
     required Uint8List bytes,
     required String mimeType,
     required String prompt,
+    RecipeImageSource imageSource = RecipeImageSource.aiGenerated,
   }) async {
     final uid = await resolveCurrentUid(_ref);
     if (uid == null) {
@@ -104,8 +105,10 @@ class RecipeImageUpdater {
         recipeId: recipe.id,
         imageUrl: uploaded.downloadUrl,
         imageStoragePath: uploaded.storagePath,
-        imageSource: RecipeImageSource.aiGenerated,
-        imagePrompt: prompt,
+        imageSource: imageSource,
+        imagePrompt: imageSource == RecipeImageSource.aiGenerated
+            ? prompt
+            : null,
       );
     } catch (_) {
       await storage.deleteByPath(uploaded.storagePath, ownerUid: uid);
@@ -207,6 +210,7 @@ class RecipeImageUpdater {
   Future<CreatedRecipeResult> createRecipeWithOptionalThumbnail({
     required Recipe recipe,
     GeneratedRecipeImage? thumbnail,
+    RecipeImageSource imageSource = RecipeImageSource.aiGenerated,
   }) async {
     final uid = await resolveCurrentUid(_ref);
     if (uid == null) {
@@ -231,8 +235,10 @@ class RecipeImageUpdater {
           recipeId: recipeId,
           imageUrl: uploaded.downloadUrl,
           imageStoragePath: uploaded.storagePath,
-          imageSource: RecipeImageSource.aiGenerated,
-          imagePrompt: thumbnail.prompt,
+          imageSource: imageSource,
+          imagePrompt: imageSource == RecipeImageSource.aiGenerated
+              ? thumbnail.prompt
+              : null,
         );
       } catch (e, st) {
         if (uploaded != null) {

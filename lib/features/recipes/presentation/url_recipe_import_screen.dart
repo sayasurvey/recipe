@@ -208,6 +208,9 @@ class _UrlRecipeImportScreenState extends ConsumerState<UrlRecipeImportScreen> {
               candidate: candidate,
               isBusy: state.isBusy,
               showSelectionCheckbox: false,
+              fallbackImageUrl: state.useSiteImageForThumbnail
+                  ? state.previewImageUrl
+                  : null,
               onToggleSelected: (_) {},
               onGenerateImage: _generateThumbnail,
               onEditInForm: _openInForm,
@@ -549,9 +552,9 @@ class _ThumbnailSettingsCard extends StatelessWidget {
             if (hasReferenceImageSource) ...[
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('サイト・動画の画像を参考にする'),
+                title: const Text('サイト・動画の画像をサムネに使う'),
                 subtitle: const Text(
-                  'サムネイル生成時のみ元ページの画像を読み込み、統一感のある画像を生成します',
+                  'サムネ生成前は元ページの料理画像やサムネをそのまま登録します。AI生成時も参考にします',
                 ),
                 value: useSiteImageForThumbnail,
                 onChanged: isBusy ? null : onUseSiteImageChanged,

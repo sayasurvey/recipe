@@ -1164,6 +1164,46 @@ void main() {
       );
       expect(data.description, isNull);
     });
+
+    test('クックパッドの JSON-LD image が og-image.cookpad.com の場合、メイン料理写真を採用する', () async {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:image" content="https://og-image.cookpad.com/global/jp/recipe/18442207?t=1">
+          <script type="application/ld+json">
+          {
+            "@type": "Recipe",
+            "name": "☆親子丼☆",
+            "image": "https://og-image.cookpad.com/global/jp/recipe/18442207?t=1",
+            "recipeIngredient": ["鶏もも肉 200g"],
+            "recipeInstructions": ["煮る"]
+          }
+          </script>
+        </head>
+        <body>
+          <div id="recipe_image" class="image">
+            <img alt="☆親子丼☆-レシピのメイン写真" loading="eager" fetchpriority="high" src="https://img-global-jp.cpcdn.com/recipes/1716851/680x781cq80/photo.jpg" />
+          </div>
+        </body>
+      </html>
+      ''';
+      final client = _FakeHttpClient(
+        (_) async => _FakeHttpClientResponse(
+          statusCode: HttpStatus.ok,
+          contentType: 'text/html; charset=utf-8',
+          bodyBytes: utf8.encode(html),
+        ),
+      );
+      final fetcher = _createFetcher(client);
+      final data = await fetcher.fetchRecipePage(
+        'https://cookpad.com/jp/recipes/18442207',
+      );
+      expect(data.site, SupportedRecipeSite.cookpad);
+      expect(
+        data.previewImageUrl,
+        'https://img-global-jp.cpcdn.com/recipes/1716851/680x781cq80/photo.jpg',
+      );
+    });
   });
 }
 

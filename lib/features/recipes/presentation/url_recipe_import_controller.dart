@@ -410,7 +410,10 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
     }
   }
 
-  /// 抽出済みレシピと任意の生成サムネイルを Firestore / Storage へ登録する。
+  /// 抽出済みレシピとサムネイルを Firestore / Storage へ登録する。
+  ///
+  /// AIサムネ未生成かつ「サイト・動画の画像をサムネに使う」が有効な場合は、
+  /// 元ページの料理画像・動画サムネイルをデフォルトサムネとして保存する。
   Future<CreatedRecipeResult?> saveRecipe() async {
     final candidate = state.candidate;
     if (candidate == null || candidate.isSaved || state.isBusy) {
@@ -424,6 +427,11 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
     );
 
     try {
+      final resolved = await _resolveThumbnailToSave(candidate);
+      if (!ref.mounted) {
+        return null;
+      }
+
       // 法的配慮のため、URL 取り込み時は必ず sourceType=web と引用元 URL を保持して保存する
       final recipeToSave = _ensureWebSourceUrl(
         candidate.extracted.recipe,
@@ -433,22 +441,30 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
           .read(recipeImageUpdaterProvider)
           .createRecipeWithOptionalThumbnail(
             recipe: recipeToSave,
-            thumbnail: candidate.thumbnail,
+            thumbnail: resolved.thumbnail,
+            imageSource: resolved.imageSource,
           );
+      final finalResult = resolved.siteImageFetchFailed
+          ? CreatedRecipeResult(
+              recipeId: result.recipeId,
+              thumbnailUploadFailed: true,
+              thumbnailErrorMessage: '元ページの画像を取得できませんでした。',
+            )
+          : result;
       if (!ref.mounted) {
-        return result;
+        return finalResult;
       }
       state = state.copyWith(
         candidate: candidate.copyWith(
           selected: false,
-          savedRecipeId: result.recipeId,
+          savedRecipeId: finalResult.recipeId,
           thumbnail: null,
         ),
         referenceImage: null,
         isSaving: false,
         statusMessage: null,
       );
-      return result;
+      return finalResult;
     } on RecipeFailure catch (e) {
       if (!ref.mounted) {
         return null;
@@ -476,7 +492,7 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
   }
 
   /// 「フォームで編集」画面から戻った際に候補を登録済みに更新し、
-  /// 生成済みサムネイルがあれば対象レシピへ保存する。
+  /// 生成済みサムネイル（未生成時は元ページの料理画像・動画サムネイル）を対象レシピへ保存する。
   ///
   /// サムネイルの保存に失敗した場合もエラーメッセージを返しつつメモリを解放し、
   /// 画面側で詳細画面からの再設定を案内する。
@@ -489,28 +505,43 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
         state.isBusy) {
       return null;
     }
-    final thumbnail = candidate.thumbnail;
-    state = state.copyWith(
-      candidate: candidate.copyWith(
-        selected: false,
-        savedRecipeId: trimmedId,
-        thumbnail: null,
-      ),
-      referenceImage: null,
-    );
-    if (thumbnail == null) {
+    final hasGenerated = candidate.thumbnail != null;
+    final canUseSiteImage =
+        state.useSiteImageForThumbnail && state.hasReferenceImageSource;
+    if (!hasGenerated && !canUseSiteImage) {
+      state = state.copyWith(
+        candidate: candidate.copyWith(
+          selected: false,
+          savedRecipeId: trimmedId,
+          thumbnail: null,
+        ),
+        referenceImage: null,
+      );
       return null;
     }
+
     state = state.copyWith(
       isSaving: true,
       statusMessage: 'サムネイル画像を保存しています...',
     );
     try {
+      final resolved = await _resolveThumbnailToSave(candidate);
+      if (!ref.mounted) {
+        return null;
+      }
+      if (resolved.siteImageFetchFailed) {
+        return '元ページの画像を取得できませんでした。';
+      }
+      final thumbnail = resolved.thumbnail;
+      if (thumbnail == null) {
+        return null;
+      }
       await ref.read(recipeImageUpdaterProvider).saveGeneratedThumbnail(
         recipe: candidate.extracted.recipe.copyWith(id: trimmedId),
         bytes: thumbnail.bytes,
         mimeType: thumbnail.mimeType,
         prompt: thumbnail.prompt,
+        imageSource: resolved.imageSource,
       );
       return null;
     } on RecipeFailure catch (e) {
@@ -522,9 +553,97 @@ class UrlRecipeImportController extends Notifier<UrlRecipeImportState> {
       return 'サムネイル画像の保存に失敗しました。';
     } finally {
       if (ref.mounted) {
-        state = state.copyWith(isSaving: false, statusMessage: null);
+        state = state.copyWith(
+          candidate: candidate.copyWith(
+            selected: false,
+            savedRecipeId: trimmedId,
+            thumbnail: null,
+          ),
+          referenceImage: null,
+          isSaving: false,
+          statusMessage: null,
+        );
       }
     }
+  }
+
+  /// AI生成サムネがあればそれを優先し、未生成かつサイト画像利用が有効なら元ページの画像を取得して返す。
+  Future<
+    ({
+      GeneratedRecipeImage? thumbnail,
+      RecipeImageSource imageSource,
+      bool siteImageFetchFailed,
+    })
+  >
+  _resolveThumbnailToSave(ExtractedCandidateState candidate) async {
+    final generated = candidate.thumbnail;
+    if (generated != null) {
+      return (
+        thumbnail: generated,
+        imageSource: RecipeImageSource.aiGenerated,
+        siteImageFetchFailed: false,
+      );
+    }
+    if (!state.useSiteImageForThumbnail || !state.hasReferenceImageSource) {
+      return (
+        thumbnail: null,
+        imageSource: RecipeImageSource.aiGenerated,
+        siteImageFetchFailed: false,
+      );
+    }
+
+    var refImage = state.referenceImage;
+    if (refImage == null && state.previewImageUrl != null) {
+      final fetchedImage = await ref
+          .read(webRecipeFetcherProvider)
+          .fetchReferenceImage(state.previewImageUrl!);
+      if (!ref.mounted) {
+        return (
+          thumbnail: null,
+          imageSource: RecipeImageSource.userPhoto,
+          siteImageFetchFailed: false,
+        );
+      }
+      if (fetchedImage != null) {
+        final compressedRef = await ref
+            .read(recipeImageCompressorProvider)
+            .compressForUpload(
+              bytes: fetchedImage.bytes,
+              mimeType: fetchedImage.mimeType,
+            );
+        if (!ref.mounted) {
+          return (
+            thumbnail: null,
+            imageSource: RecipeImageSource.userPhoto,
+            siteImageFetchFailed: false,
+          );
+        }
+        refImage = RecipePhotoInput(
+          bytes: compressedRef.bytes,
+          mimeType: compressedRef.mimeType,
+          fileName: fetchedImage.fileName,
+        );
+        state = state.copyWith(referenceImage: refImage);
+      }
+    }
+
+    if (refImage == null) {
+      return (
+        thumbnail: null,
+        imageSource: RecipeImageSource.userPhoto,
+        siteImageFetchFailed: true,
+      );
+    }
+
+    return (
+      thumbnail: GeneratedRecipeImage(
+        bytes: refImage.bytes,
+        mimeType: refImage.mimeType,
+        prompt: '',
+      ),
+      imageSource: RecipeImageSource.userPhoto,
+      siteImageFetchFailed: false,
+    );
   }
 
   /// 引用元 URL が欠落している場合に [fallbackUrl] で補完する。

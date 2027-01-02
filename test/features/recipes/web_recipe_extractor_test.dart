@@ -458,7 +458,7 @@ void main() {
       final shortInfo = extractLemon8PageInfo(shortOnlyHtml);
       expect(shortInfo.title, '簡単サラダ');
       expect(shortInfo.bodyText, contains('きゅうり 1本'));
-      expect(shortInfo.thumbnailUrl, 'https://img.example.com/salad.webp');
+      expect(shortInfo.thumbnailUrl, isNull);
     });
 
     test('__remixContext が無く汎用 og:description かつ本文が空の場合は bodyText が null', () {
@@ -585,7 +585,7 @@ void main() {
       expect(info.bodyText, isNull);
     });
 
-    test('危険な largeImage.url を拒否し、og:image へフォールバックする', () {
+    test('危険な largeImage.url を拒否し、og:image にはフォールバックしない', () {
       const html = '''
       <html>
         <head>
@@ -600,7 +600,7 @@ void main() {
       ''';
       expect(
         extractLemon8PageInfo(html).thumbnailUrl,
-        'https://img.example.com/safe.webp',
+        isNull,
       );
 
       const privateIpHtml = '''
@@ -1011,6 +1011,46 @@ void main() {
         Recipe.maxCookingTimeMinutes,
       );
       expect(clamped.previewImageUrl, isNull);
+    });
+  });
+
+  group('isOgpGeneratorImageUrl / extractCookpadMainImageUrl', () {
+    test('og-image.cookpad.com などの OGP 生成専用ホストを判定する', () {
+      expect(
+        isOgpGeneratorImageUrl(
+          'https://og-image.cookpad.com/global/jp/recipe/18442207?t=1796534302',
+        ),
+        isTrue,
+      );
+      expect(
+        isOgpGeneratorImageUrl(
+          'https://img-global-jp.cpcdn.com/recipes/1716851/680x781cq80/photo.jpg',
+        ),
+        isFalse,
+      );
+      expect(isOgpGeneratorImageUrl(null), isFalse);
+    });
+
+    test('クックパッド HTML の recipe_image からメイン料理写真を抽出する', () {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:image" content="https://og-image.cookpad.com/global/jp/recipe/18442207?t=1">
+        </head>
+        <body>
+          <div id="recipe_image" class="image">
+            <picture>
+              <img alt="☆親子丼☆-レシピのメイン写真" loading="eager" fetchpriority="high" width="680" height="781" src="https://img-global-jp.cpcdn.com/recipes/1716851/680x781cq80/photo.jpg" />
+            </picture>
+          </div>
+          <img src="https://img-global-jp.cpcdn.com/steps/24426510/400x400cq80/photo.jpg" />
+        </body>
+      </html>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(html),
+        'https://img-global-jp.cpcdn.com/recipes/1716851/680x781cq80/photo.jpg',
+      );
     });
   });
 }

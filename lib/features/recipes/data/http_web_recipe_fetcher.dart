@@ -725,14 +725,21 @@ FetchedWebRecipeData? _parseWebHtml(
 
   final jsonLd = parseJsonLdRecipeFromHtml(html, sourceUrl: normalizedUrl);
   if (jsonLd != null) {
+    // 動的 OGP 生成画像（og-image.cookpad.com 等）を除外し、料理写真のみを採用する
+    final jsonLdImage = isOgpGeneratorImageUrl(jsonLd.previewImageUrl)
+        ? null
+        : jsonLd.previewImageUrl;
+    final previewImageUrl =
+        jsonLdImage ??
+        (site == SupportedRecipeSite.cookpad
+            ? extractCookpadMainImageUrl(html)
+            : null);
     return FetchedWebRecipeData(
       sourceUrl: normalizedUrl,
       site: site,
       structuredRecipe: jsonLd.recipe,
       description: jsonLd.description,
-      previewImageUrl:
-          jsonLd.previewImageUrl ??
-          extractPreviewImageUrlFromHtml(html, metaMap: metaMap),
+      previewImageUrl: previewImageUrl,
       pageTitle: extractHtmlTitle(html, metaMap: metaMap),
     );
   }
@@ -746,17 +753,15 @@ FetchedWebRecipeData? _parseWebHtml(
     metaMap['og:description'] ?? metaMap['description'],
     AiConfig.maxDescriptionLength,
   );
-  final previewImageUrl = extractPreviewImageUrlFromHtml(
-    html,
-    metaMap: metaMap,
-  );
   final pageTitle = extractHtmlTitle(html, metaMap: metaMap);
 
   return FetchedWebRecipeData(
     sourceUrl: normalizedUrl,
     site: site,
     description: description,
-    previewImageUrl: previewImageUrl,
+    previewImageUrl: site == SupportedRecipeSite.cookpad
+        ? extractCookpadMainImageUrl(html)
+        : null,
     cleanedText: cleanedText,
     pageTitle: pageTitle,
   );

@@ -1,12 +1,9 @@
 import 'package:recipe_pocket/features/folders/domain/folder.dart';
+import 'package:recipe_pocket/features/folders/domain/folder_style.dart';
 
 /// フォルダ入力・保存時のバリデーションを一元管理するクラス。
 class FolderValidator {
   FolderValidator._();
-
-  static final RegExp _colorHexPattern = RegExp(
-    r'^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$',
-  );
 
   /// フォルダ名のバリデーション。問題なければ `null` を返す。
   static String? validateName(String? value) {
@@ -26,12 +23,16 @@ class FolderValidator {
     if (nameError != null) {
       return nameError;
     }
-    if (folder.iconName.trim().length > RecipeFolder.maxIconNameLength) {
+    final iconName = folder.iconName.trim();
+    if (iconName.length > RecipeFolder.maxIconNameLength) {
       return 'アイコン名が長すぎます。';
+    }
+    if (!FolderStyle.isSupportedIcon(iconName)) {
+      return '選択できないアイコンが指定されています。';
     }
     final colorHex = folder.colorHex.trim();
     if (colorHex.length > RecipeFolder.maxColorHexLength ||
-        !_colorHexPattern.hasMatch(colorHex)) {
+        !FolderStyle.strictColorHexPattern.hasMatch(colorHex)) {
       return 'テーマカラーの形式が正しくありません。';
     }
     if (folder.sortOrder < 0) {

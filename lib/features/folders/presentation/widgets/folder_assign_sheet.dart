@@ -1,6 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:recipe_pocket/features/folders/domain/folder.dart';
 import 'package:recipe_pocket/features/folders/domain/folder_style.dart';
 import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
 import 'package:recipe_pocket/features/folders/presentation/widgets/folder_form_sheet.dart';
@@ -53,13 +52,14 @@ class _FolderAssignSheetState extends ConsumerState<_FolderAssignSheet> {
     if (_isSaving) {
       return;
     }
+    final foldersAsync = ref.read(foldersProvider);
+    final folders = foldersAsync.value;
+    if (folders == null) {
+      return;
+    }
     setState(() => _isSaving = true);
     try {
-      final folders = ref.read(foldersProvider).value ?? const <RecipeFolder>[];
-      final validFolderIds = folders.map((f) => f.id).toSet();
-      final nextIds = _selectedFolderIds
-          .where(validFolderIds.contains)
-          .toList(growable: false);
+      final nextIds = filterExistingFolderIds(_selectedFolderIds, folders);
 
       final success = await ref
           .read(folderControllerProvider.notifier)
@@ -212,7 +212,7 @@ class _FolderAssignSheetState extends ConsumerState<_FolderAssignSheet> {
             ),
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: _isSaving ? null : _save,
+              onPressed: (_isSaving || !foldersAsync.hasValue) ? null : _save,
               child: _isSaving
                   ? SizedBox(
                       width: 18,

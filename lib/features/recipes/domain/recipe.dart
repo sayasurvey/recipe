@@ -331,8 +331,12 @@ class Recipe {
   ///
   /// 他端末や別機能で更新され得る `cookedCount` / `lastCookedAt` / `folderIds` /
   /// `imageUrl` 等を上書きしない（Lost Update 防止）。
-  Map<String, dynamic> toEditableFirestoreMap() {
-    return _toCommonFirestoreFields();
+  /// [includeFolderIds] を `true` にした場合のみ `folderIds` を同時更新に含める。
+  Map<String, dynamic> toEditableFirestoreMap({bool includeFolderIds = false}) {
+    return {
+      ..._toCommonFirestoreFields(),
+      if (includeFolderIds) 'folderIds': folderIds,
+    };
   }
 
   /// 人数の表示用文字列（整数なら小数点を省略する）。

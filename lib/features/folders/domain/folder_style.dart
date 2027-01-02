@@ -84,20 +84,36 @@ class FolderStyle {
     for (final option in iconOptions) option.name: option.icon,
   };
 
+  /// 保存時バリデーション用（`#` 必須）。`firestore.rules` の `isValidColorHex` と同期。
+  static final RegExp strictColorHexPattern = RegExp(
+    r'^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$',
+  );
+
+  /// 表示・正規化用（既存データや手入力に対するフォールバックのため `#` 省略を許容）。
+  static final RegExp _lenientColorHexPattern = RegExp(
+    r'^#?([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$',
+  );
+
+  /// 指定されたアイコン名が許可リストに含まれるか判定する。
+  static bool isSupportedIcon(String? iconName) {
+    if (iconName == null) {
+      return false;
+    }
+    return _iconMap.containsKey(iconName.trim());
+  }
+
   /// アイコン名から [IconData] を解決する（未定義の場合は標準フォルダアイコン）。
   static IconData resolveIcon(String? iconName) {
     if (iconName == null) {
       return Icons.folder_rounded;
     }
-    return _iconMap[iconName] ?? Icons.folder_rounded;
+    return _iconMap[iconName.trim()] ?? Icons.folder_rounded;
   }
 
   /// `#RRGGBB` / `#AARRGGBB` 形式の HEX 文字列から [Color] を解決する。
   static Color resolveColor(String? colorHex) {
     final normalized = colorHex?.trim() ?? '';
-    final match = RegExp(r'^#?([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$').firstMatch(
-      normalized,
-    );
+    final match = _lenientColorHexPattern.firstMatch(normalized);
     if (match == null) {
       return parseDefaultColor();
     }
@@ -113,12 +129,10 @@ class FolderStyle {
   /// デフォルトカラーを返す。
   static Color parseDefaultColor() => const Color(0xFFD8603C);
 
-  /// HEX 文字列を大文字 `#RRGGBB` 形式に正規化する。
+  /// HEX 文字列を大文字 `#RRGGBB` / `#AARRGGBB` 形式に正規化する。
   static String normalizeColorHex(String? colorHex) {
     final normalized = colorHex?.trim() ?? '';
-    final match = RegExp(r'^#?([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$').firstMatch(
-      normalized,
-    );
+    final match = _lenientColorHexPattern.firstMatch(normalized);
     if (match == null) {
       return RecipeFolder.defaultColorHex;
     }

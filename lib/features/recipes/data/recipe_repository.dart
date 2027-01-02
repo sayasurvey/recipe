@@ -80,11 +80,13 @@ class RecipeRepository {
     if (!isValidDocumentId(uid)) {
       throw const RecipeFailure('ユーザーIDが不正です。');
     }
-    _validateForSave(recipe);
+    final normalizedFolderIds = normalizeAndValidateFolderIds(recipe.folderIds);
+    final sanitizedRecipe = recipe.copyWith(folderIds: normalizedFolderIds);
+    _validateForSave(sanitizedRecipe);
 
     try {
       final docRef = _recipesCollection(uid).doc();
-      final payload = recipe.copyWith(id: docRef.id).toFirestoreMap()
+      final payload = sanitizedRecipe.copyWith(id: docRef.id).toFirestoreMap()
         ..['createdAt'] = FieldValue.serverTimestamp()
         ..['updatedAt'] = FieldValue.serverTimestamp();
 
@@ -101,19 +103,30 @@ class RecipeRepository {
   ///
   /// `createdAt` やフォーム非編集項目（`cookedCount` / `lastCookedAt` /
   /// `folderIds` / `imageUrl` 等）を上書きしないよう部分更新を行う。
-  Future<void> updateRecipe(String uid, Recipe recipe) async {
+  /// [includeFolderIds] を `true` にすると `folderIds` も同一リクエストでアトミックに更新する。
+  Future<void> updateRecipe(
+    String uid,
+    Recipe recipe, {
+    bool includeFolderIds = false,
+  }) async {
     if (!isValidDocumentId(uid)) {
       throw const RecipeFailure('ユーザーIDが不正です。');
     }
     if (!isValidDocumentId(recipe.id)) {
       throw const RecipeFailure('更新対象のレシピが見つかりません。');
     }
-    _validateForSave(recipe);
+    final sanitizedRecipe = includeFolderIds
+        ? recipe.copyWith(
+            folderIds: normalizeAndValidateFolderIds(recipe.folderIds),
+          )
+        : recipe;
+    _validateForSave(sanitizedRecipe);
 
     try {
-      final docRef = _recipesCollection(uid).doc(recipe.id);
-      final payload = recipe.toEditableFirestoreMap()
-        ..['updatedAt'] = FieldValue.serverTimestamp();
+      final docRef = _recipesCollection(uid).doc(sanitizedRecipe.id);
+      final payload = sanitizedRecipe.toEditableFirestoreMap(
+        includeFolderIds: includeFolderIds,
+      )..['updatedAt'] = FieldValue.serverTimestamp();
 
       await docRef.update(payload);
     } on FirebaseException catch (e) {
@@ -196,18 +209,8 @@ class RecipeRepository {
     }
   }
 
-  /// レシピの所属フォルダID一覧のみを部分更新する。
-  Future<void> updateRecipeFolders(
-    String uid, {
-    required String recipeId,
-    required List<String> folderIds,
-  }) async {
-    if (!isValidDocumentId(uid)) {
-      throw const RecipeFailure('ユーザーIDが不正です。');
-    }
-    if (!isValidDocumentId(recipeId)) {
-      throw const RecipeFailure('更新対象のレシピが見つかりません。');
-    }
+  /// `folderIds` をトリム・重複排除・件数上限・ドキュメントID検証する共通ヘルパー。
+  static List<String> normalizeAndValidateFolderIds(List<String> folderIds) {
     final normalizedIds = folderIds
         .map((id) => id.trim())
         .where((id) => id.isNotEmpty)
@@ -221,6 +224,22 @@ class RecipeRepository {
         throw const RecipeFailure('指定されたフォルダIDが不正です。');
       }
     }
+    return normalizedIds;
+  }
+
+  /// レシピの所属フォルダID一覧のみを部分更新する。
+  Future<void> updateRecipeFolders(
+    String uid, {
+    required String recipeId,
+    required List<String> folderIds,
+  }) async {
+    if (!isValidDocumentId(uid)) {
+      throw const RecipeFailure('ユーザーIDが不正です。');
+    }
+    if (!isValidDocumentId(recipeId)) {
+      throw const RecipeFailure('更新対象のレシピが見つかりません。');
+    }
+    final normalizedIds = normalizeAndValidateFolderIds(folderIds);
 
     try {
       await _recipesCollection(uid).doc(recipeId).update({

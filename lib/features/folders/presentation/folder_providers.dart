@@ -37,6 +37,33 @@ final folderByIdProvider = StreamProvider.autoDispose
       return ref.watch(folderRepositoryProvider).watchFolder(uid, folderId);
     });
 
+/// 存在するフォルダIDの集合を返すメモ化 Provider。
+final existingFolderIdsProvider = Provider<Set<String>>((ref) {
+  final folders = ref.watch(foldersProvider).value ?? const <RecipeFolder>[];
+  return Set<String>.unmodifiable(folders.map((f) => f.id));
+});
+
+/// 選択されたフォルダIDのうち、現存するフォルダに含まれるものだけを抽出する共通ヘルパー。
+List<String> filterExistingFolderIds(
+  Iterable<String> selectedFolderIds,
+  Iterable<RecipeFolder> existingFolders,
+) {
+  final validIds = existingFolders.map((f) => f.id).toSet();
+  return selectedFolderIds.where(validIds.contains).toList(growable: false);
+}
+
+/// 指定されたフォルダに所属するレシピ一覧をメモ化して返す Provider。
+final folderRecipesProvider = Provider.autoDispose
+    .family<List<Recipe>, String>((ref, folderId) {
+      final recipes = ref.watch(recipesProvider).value ?? const <Recipe>[];
+      if (folderId.isEmpty || recipes.isEmpty) {
+        return const <Recipe>[];
+      }
+      return List<Recipe>.unmodifiable(
+        recipes.where((recipe) => recipe.folderIds.contains(folderId)),
+      );
+    });
+
 /// フォルダごとのレシピ件数・カバーサムネイル画像URLをまとめた表示用集計モデル。
 class FolderStats {
   const FolderStats({
@@ -46,6 +73,19 @@ class FolderStats {
 
   final int recipeCount;
   final List<String> coverImageUrls;
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is FolderStats &&
+            runtimeType == other.runtimeType &&
+            recipeCount == other.recipeCount &&
+            listEquals(coverImageUrls, other.coverImageUrls);
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(recipeCount, Object.hashAll(coverImageUrls));
 }
 
 /// フォルダIDごとの所属レシピ数および最新画像URL（最大4件）を算出する Provider。
@@ -53,13 +93,31 @@ final folderStatsMapProvider = Provider<Map<String, FolderStats>>((ref) {
   final recipes = ref.watch(recipesProvider).value ?? const <Recipe>[];
   final counts = <String, int>{};
   final images = <String, List<String>>{};
+  final seenInRecipe = <String>{};
 
   for (final recipe in recipes) {
-    if (recipe.folderIds.isEmpty) {
+    final folderIds = recipe.folderIds;
+    if (folderIds.isEmpty) {
       continue;
     }
     final hasValidImage = isSafeImageUrl(recipe.imageUrl);
-    for (final folderId in recipe.folderIds.toSet()) {
+    if (folderIds.length == 1) {
+      final folderId = folderIds.first;
+      counts[folderId] = (counts[folderId] ?? 0) + 1;
+      if (hasValidImage) {
+        final list = images.putIfAbsent(folderId, () => <String>[]);
+        if (list.length < 4) {
+          list.add(recipe.imageUrl!);
+        }
+      }
+      continue;
+    }
+
+    seenInRecipe.clear();
+    for (final folderId in folderIds) {
+      if (!seenInRecipe.add(folderId)) {
+        continue;
+      }
       counts[folderId] = (counts[folderId] ?? 0) + 1;
       if (hasValidImage) {
         final list = images.putIfAbsent(folderId, () => <String>[]);
@@ -70,14 +128,24 @@ final folderStatsMapProvider = Provider<Map<String, FolderStats>>((ref) {
     }
   }
 
-  return {
+  return Map<String, FolderStats>.unmodifiable({
     for (final entry in counts.entries)
       entry.key: FolderStats(
         recipeCount: entry.value,
         coverImageUrls: List.unmodifiable(images[entry.key] ?? const []),
       ),
-  };
+  });
 });
+
+/// 指定IDのフォルダ統計情報のみを返すメモ化 Provider（他フォルダの変化で再ビルドされない）。
+final folderStatsByIdProvider = Provider.autoDispose
+    .family<FolderStats, String>((ref, folderId) {
+      return ref.watch(
+        folderStatsMapProvider.select(
+          (map) => map[folderId] ?? const FolderStats(),
+        ),
+      );
+    });
 
 /// フォルダ作成・更新・並び替え・削除・レシピ割り当ての非同期状態を管理する Notifier。
 class FolderController extends Notifier<AsyncValue<void>> {
@@ -93,6 +161,11 @@ class FolderController extends Notifier<AsyncValue<void>> {
     return _runAction<String>((uid) async {
       final currentFolders =
           ref.read(foldersProvider).value ?? const <RecipeFolder>[];
+      if (currentFolders.length >= RecipeFolder.maxFolders) {
+        throw const FolderFailure(
+          'フォルダは最大${RecipeFolder.maxFolders}件まで作成できます。',
+        );
+      }
       final nextSortOrder = currentFolders.isEmpty
           ? 0
           : currentFolders

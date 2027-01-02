@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
-import 'package:recipe_pocket/features/folders/domain/folder.dart';
 import 'package:recipe_pocket/features/folders/domain/folder_style.dart';
 import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
 import 'package:recipe_pocket/features/folders/presentation/widgets/folder_form_sheet.dart';
@@ -167,32 +166,40 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
 
     final recipe = result.recipe!;
     final controller = ref.read(recipeControllerProvider.notifier);
+    final loadedFolders = ref.read(foldersProvider).value;
 
     if (widget.isEditing) {
-      final success = await controller.updateRecipe(recipe);
+      final shouldUpdateFolders =
+          _draft.hasFolderIdsChanged && loadedFolders != null;
+      final sanitizedRecipe = shouldUpdateFolders
+          ? recipe.copyWith(
+              folderIds: filterExistingFolderIds(
+                _draft.folderIdsNotifier.value,
+                loadedFolders,
+              ),
+            )
+          : recipe;
+      final success = await controller.updateRecipe(
+        sanitizedRecipe,
+        includeFolderIds: shouldUpdateFolders,
+      );
       if (!mounted || !success) {
         return;
-      }
-      if (_draft.hasFolderIdsChanged) {
-        final folders =
-            ref.read(foldersProvider).value ?? const <RecipeFolder>[];
-        final validFolderIds = folders.map((f) => f.id).toSet();
-        final nextIds = _draft.folderIdsNotifier.value
-            .where(validFolderIds.contains)
-            .toList(growable: false);
-        final folderUpdated = await ref
-            .read(folderControllerProvider.notifier)
-            .updateRecipeFolders(recipeId: recipe.id, folderIds: nextIds);
-        if (!mounted || !folderUpdated) {
-          return;
-        }
       }
       _allowPopWithoutConfirm = true;
       _draft.clearDirty();
       _showMessage('レシピを更新しました。');
       context.pop();
     } else {
-      final createdId = await controller.createRecipe(recipe);
+      final sanitizedRecipe = loadedFolders == null
+          ? recipe
+          : recipe.copyWith(
+              folderIds: filterExistingFolderIds(
+                recipe.folderIds,
+                loadedFolders,
+              ),
+            );
+      final createdId = await controller.createRecipe(sanitizedRecipe);
       if (!mounted || createdId == null) {
         return;
       }

@@ -25,6 +25,7 @@ class _FakeRecipeRepository extends Fake implements RecipeRepository {
   Recipe? createdRecipe;
   String? createdUid;
   Recipe? updatedRecipe;
+  bool? updatedIncludeFolderIds;
 
   @override
   Future<String> createRecipe(String uid, Recipe recipe) async {
@@ -37,8 +38,13 @@ class _FakeRecipeRepository extends Fake implements RecipeRepository {
   }
 
   @override
-  Future<void> updateRecipe(String uid, Recipe recipe) async {
+  Future<void> updateRecipe(
+    String uid,
+    Recipe recipe, {
+    bool includeFolderIds = false,
+  }) async {
     updatedRecipe = recipe;
+    updatedIncludeFolderIds = includeFolderIds;
   }
 }
 

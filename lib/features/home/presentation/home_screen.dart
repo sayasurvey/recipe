@@ -5,7 +5,6 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
-import 'package:recipe_pocket/features/folders/domain/folder.dart';
 import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
 import 'package:recipe_pocket/features/home/presentation/widgets/home_empty_views.dart';
 import 'package:recipe_pocket/features/home/presentation/widgets/recipe_grid_card.dart';
@@ -269,8 +268,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final user = ref.watch(authStateChangesProvider).value;
     final displayName = resolveUserDisplayName(user);
     final recipesAsync = ref.watch(recipesProvider);
-    final folders = ref.watch(foldersProvider).value ?? const <RecipeFolder>[];
-    final existingFolderIds = folders.map((f) => f.id).toSet();
+    final existingFolderIds = ref.watch(existingFolderIdsProvider);
     final allRecipes = recipesAsync.value ?? const <Recipe>[];
     final searchIndex = _resolveSearchIndex(allRecipes);
     final effectiveSelectedCount = _selectedIds.length;

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/features/folders/domain/folder.dart';
 import 'package:recipe_pocket/features/folders/domain/folder_style.dart';
 import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
+import 'package:recipe_pocket/features/folders/presentation/widgets/folder_action_menu.dart';
 
 /// フォルダ一覧画面の2列グリッドに表示するクックブック風フォルダカード。
 class FolderGridCard extends StatelessWidget {
@@ -55,7 +56,7 @@ class FolderGridCard extends StatelessWidget {
                     child: Material(
                       color: colorScheme.surface.withValues(alpha: 0.88),
                       shape: const CircleBorder(),
-                      child: PopupMenuButton<String>(
+                      child: PopupMenuButton<FolderAction>(
                         tooltip: 'フォルダ操作',
                         iconSize: 18,
                         padding: EdgeInsets.zero,
@@ -64,41 +65,14 @@ class FolderGridCard extends StatelessWidget {
                           minHeight: 32,
                         ),
                         onSelected: (value) {
-                          if (value == 'edit') {
+                          if (value == FolderAction.edit) {
                             onEdit();
-                          } else if (value == 'delete') {
+                          } else if (value == FolderAction.delete) {
                             onDelete();
                           }
                         },
-                        itemBuilder: (context) => [
-                          const PopupMenuItem(
-                            value: 'edit',
-                            child: Row(
-                              children: [
-                                Icon(Icons.edit_outlined, size: 18),
-                                SizedBox(width: 8),
-                                Text('編集'),
-                              ],
-                            ),
-                          ),
-                          PopupMenuItem(
-                            value: 'delete',
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.delete_outline_rounded,
-                                  size: 18,
-                                  color: colorScheme.error,
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  '削除',
-                                  style: TextStyle(color: colorScheme.error),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                        itemBuilder: (context) =>
+                            buildFolderActionMenuItems(context),
                       ),
                     ),
                   ),
@@ -166,6 +140,12 @@ class _FolderCoverCollage extends StatelessWidget {
   final Color accentColor;
   final IconData iconData;
 
+  Widget _tile(int index) => _CoverImageTile(
+    imageUrl: imageUrls[index],
+    accentColor: accentColor,
+    iconData: iconData,
+  );
+
   @override
   Widget build(BuildContext context) {
     if (imageUrls.isEmpty) {
@@ -182,50 +162,24 @@ class _FolderCoverCollage extends StatelessWidget {
     }
 
     if (imageUrls.length == 1) {
-      return _CoverImageTile(
-        imageUrl: imageUrls.first,
-        accentColor: accentColor,
-        iconData: iconData,
-      );
+      return _tile(0);
     }
 
     if (imageUrls.length == 2 || imageUrls.length == 3) {
       return Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: _CoverImageTile(
-              imageUrl: imageUrls[0],
-              accentColor: accentColor,
-              iconData: iconData,
-            ),
-          ),
+          Expanded(child: _tile(0)),
           const SizedBox(width: 2),
           Expanded(
             child: imageUrls.length == 2
-                ? _CoverImageTile(
-                    imageUrl: imageUrls[1],
-                    accentColor: accentColor,
-                    iconData: iconData,
-                  )
+                ? _tile(1)
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: _CoverImageTile(
-                          imageUrl: imageUrls[1],
-                          accentColor: accentColor,
-                          iconData: iconData,
-                        ),
-                      ),
+                      Expanded(child: _tile(1)),
                       const SizedBox(height: 2),
-                      Expanded(
-                        child: _CoverImageTile(
-                          imageUrl: imageUrls[2],
-                          accentColor: accentColor,
-                          iconData: iconData,
-                        ),
-                      ),
+                      Expanded(child: _tile(2)),
                     ],
                   ),
           ),
@@ -238,21 +192,9 @@ class _FolderCoverCollage extends StatelessWidget {
         Expanded(
           child: Row(
             children: [
-              Expanded(
-                child: _CoverImageTile(
-                  imageUrl: imageUrls[0],
-                  accentColor: accentColor,
-                  iconData: iconData,
-                ),
-              ),
+              Expanded(child: _tile(0)),
               const SizedBox(width: 2),
-              Expanded(
-                child: _CoverImageTile(
-                  imageUrl: imageUrls[1],
-                  accentColor: accentColor,
-                  iconData: iconData,
-                ),
-              ),
+              Expanded(child: _tile(1)),
             ],
           ),
         ),
@@ -260,21 +202,9 @@ class _FolderCoverCollage extends StatelessWidget {
         Expanded(
           child: Row(
             children: [
-              Expanded(
-                child: _CoverImageTile(
-                  imageUrl: imageUrls[2],
-                  accentColor: accentColor,
-                  iconData: iconData,
-                ),
-              ),
+              Expanded(child: _tile(2)),
               const SizedBox(width: 2),
-              Expanded(
-                child: _CoverImageTile(
-                  imageUrl: imageUrls[3],
-                  accentColor: accentColor,
-                  iconData: iconData,
-                ),
-              ),
+              Expanded(child: _tile(3)),
             ],
           ),
         ),

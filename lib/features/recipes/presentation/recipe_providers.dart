@@ -54,10 +54,17 @@ class RecipeController extends Notifier<AsyncValue<void>> {
   }
 
   /// 既存レシピを更新する。
-  Future<bool> updateRecipe(Recipe recipe) async {
+  ///
+  /// [includeFolderIds] を `true` にすると `folderIds` も同一リクエストでアトミックに更新する。
+  Future<bool> updateRecipe(
+    Recipe recipe, {
+    bool includeFolderIds = false,
+  }) async {
     final result = await _runAction<bool>(
       (uid) async {
-        await ref.read(recipeRepositoryProvider).updateRecipe(uid, recipe);
+        await ref
+            .read(recipeRepositoryProvider)
+            .updateRecipe(uid, recipe, includeFolderIds: includeFolderIds);
         return true;
       },
       fallbackErrorMessage: 'レシピの更新に失敗しました。',

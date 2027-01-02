@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +8,7 @@ import 'package:recipe_pocket/core/router/app_router.dart';
 import 'package:recipe_pocket/features/folders/domain/folder.dart';
 import 'package:recipe_pocket/features/folders/domain/folder_style.dart';
 import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
+import 'package:recipe_pocket/features/folders/presentation/widgets/folder_action_menu.dart';
 import 'package:recipe_pocket/features/folders/presentation/widgets/folder_delete_dialog.dart';
 import 'package:recipe_pocket/features/folders/presentation/widgets/folder_form_sheet.dart';
 import 'package:recipe_pocket/features/home/presentation/widgets/home_empty_views.dart';
@@ -27,18 +31,56 @@ class FolderRecipesScreen extends ConsumerStatefulWidget {
 
 class _FolderRecipesScreenState extends ConsumerState<FolderRecipesScreen> {
   final TextEditingController _searchController = TextEditingController();
-  String _searchQuery = '';
+  final ValueNotifier<String> _searchQueryNotifier = ValueNotifier<String>('');
+  final ValueNotifier<bool> _hasSearchInputNotifier = ValueNotifier<bool>(false);
+  Timer? _searchDebounceTimer;
+  List<Recipe>? _cachedFolderRecipes;
+  RecipeSearchIndex? _cachedSearchIndex;
   bool _isDeleting = false;
 
   @override
   void dispose() {
+    _searchDebounceTimer?.cancel();
     _searchController.dispose();
+    _searchQueryNotifier.dispose();
+    _hasSearchInputNotifier.dispose();
     super.dispose();
   }
 
+  RecipeSearchIndex _resolveSearchIndex(List<Recipe> folderRecipes) {
+    final cachedRecipes = _cachedFolderRecipes;
+    final cachedIndex = _cachedSearchIndex;
+    if (cachedRecipes != null &&
+        cachedIndex != null &&
+        listEquals(cachedRecipes, folderRecipes)) {
+      return cachedIndex;
+    }
+    final nextIndex = RecipeSearchIndex.fromRecipes(folderRecipes);
+    _cachedFolderRecipes = folderRecipes;
+    _cachedSearchIndex = nextIndex;
+    return nextIndex;
+  }
+
+  void _onSearchChanged(String value) {
+    _hasSearchInputNotifier.value = value.isNotEmpty;
+    _searchDebounceTimer?.cancel();
+    if (value.isEmpty) {
+      _searchQueryNotifier.value = '';
+      return;
+    }
+    _searchDebounceTimer = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted) {
+        return;
+      }
+      _searchQueryNotifier.value = value;
+    });
+  }
+
   void _clearSearch() {
+    _searchDebounceTimer?.cancel();
     _searchController.clear();
-    setState(() => _searchQuery = '');
+    _hasSearchInputNotifier.value = false;
+    _searchQueryNotifier.value = '';
   }
 
   Future<void> _editFolder(RecipeFolder folder) async {
@@ -121,10 +163,7 @@ class _FolderRecipesScreenState extends ConsumerState<FolderRecipesScreen> {
         }
 
         final color = FolderStyle.resolveColor(folder.colorHex);
-        final allRecipes = recipesAsync.value ?? const <Recipe>[];
-        final folderRecipes = allRecipes
-            .where((recipe) => recipe.folderIds.contains(folder.id))
-            .toList(growable: false);
+        final folderRecipes = ref.watch(folderRecipesProvider(folder.id));
 
         return Scaffold(
           appBar: AppBar(
@@ -147,46 +186,20 @@ class _FolderRecipesScreenState extends ConsumerState<FolderRecipesScreen> {
               ],
             ),
             actions: [
-              PopupMenuButton<String>(
+              PopupMenuButton<FolderAction>(
                 enabled: !_isDeleting,
                 onSelected: (value) {
-                  if (value == 'edit') {
+                  if (value == FolderAction.edit) {
                     _editFolder(folder);
-                  } else if (value == 'delete') {
+                  } else if (value == FolderAction.delete) {
                     _deleteFolder(folder, folderRecipes.length);
                   }
                 },
-                itemBuilder: (context) => [
-                  const PopupMenuItem(
-                    value: 'edit',
-                    child: Row(
-                      children: [
-                        Icon(Icons.edit_outlined, size: 18),
-                        SizedBox(width: 8),
-                        Text('フォルダを編集'),
-                      ],
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'delete',
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.delete_outline_rounded,
-                          size: 18,
-                          color: Theme.of(context).colorScheme.error,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'フォルダを削除',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+                itemBuilder: (context) => buildFolderActionMenuItems(
+                  context,
+                  editLabel: 'フォルダを編集',
+                  deleteLabel: 'フォルダを削除',
+                ),
               ),
             ],
           ),
@@ -238,55 +251,64 @@ class _FolderRecipesScreenState extends ConsumerState<FolderRecipesScreen> {
                 );
               }
 
-              final filteredRecipes = _searchQuery.trim().isEmpty
-                  ? folderRecipes
-                  : RecipeSearch.filter(folderRecipes, _searchQuery);
+              final searchIndex = _resolveSearchIndex(folderRecipes);
 
               return Column(
                 children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    child: RecipeSearchBar(
-                      controller: _searchController,
-                      hasQuery: _searchQuery.isNotEmpty,
-                      onChanged: (value) =>
-                          setState(() => _searchQuery = value),
-                      onClear: _clearSearch,
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _hasSearchInputNotifier,
+                      builder: (context, hasQuery, _) {
+                        return RecipeSearchBar(
+                          controller: _searchController,
+                          hasQuery: hasQuery,
+                          onChanged: _onSearchChanged,
+                          onClear: _clearSearch,
+                        );
+                      },
                     ),
                   ),
                   Expanded(
-                    child: filteredRecipes.isEmpty
-                        ? EmptySearchView(
-                            query: _searchQuery.trim(),
+                    child: ValueListenableBuilder<String>(
+                      valueListenable: _searchQueryNotifier,
+                      builder: (context, searchQuery, _) {
+                        final filteredRecipes = searchIndex.filter(searchQuery);
+                        if (filteredRecipes.isEmpty) {
+                          return EmptySearchView(
+                            query: searchQuery.trim(),
                             onClear: _clearSearch,
-                          )
-                        : GridView.builder(
-                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-                            gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 2,
-                                  crossAxisSpacing: 12,
-                                  mainAxisSpacing: 12,
-                                  childAspectRatio: 0.82,
-                                ),
-                            itemCount: filteredRecipes.length,
-                            itemBuilder: (context, index) {
-                              final recipe = filteredRecipes[index];
-                              return RecipeGridCard(
-                                key: ValueKey(recipe.id),
-                                recipe: recipe,
-                                isSelectionMode: false,
-                                isSelected: false,
-                                onTap: () {
-                                  FocusScope.of(context).unfocus();
-                                  context.push(
-                                    AppRoutes.recipeDetailPath(recipe.id),
-                                  );
-                                },
-                                onLongPress: () {},
-                              );
-                            },
-                          ),
+                          );
+                        }
+                        return GridView.builder(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 2,
+                                crossAxisSpacing: 12,
+                                mainAxisSpacing: 12,
+                                childAspectRatio: 0.82,
+                              ),
+                          itemCount: filteredRecipes.length,
+                          itemBuilder: (context, index) {
+                            final recipe = filteredRecipes[index];
+                            return RecipeGridCard(
+                              key: ValueKey(recipe.id),
+                              recipe: recipe,
+                              isSelectionMode: false,
+                              isSelected: false,
+                              onTap: () {
+                                FocusScope.of(context).unfocus();
+                                context.push(
+                                  AppRoutes.recipeDetailPath(recipe.id),
+                                );
+                              },
+                              onLongPress: () {},
+                            );
+                          },
+                        );
+                      },
+                    ),
                   ),
                 ],
               );

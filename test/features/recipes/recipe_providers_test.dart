@@ -57,7 +57,11 @@ class _FakeRecipeRepository extends Fake implements RecipeRepository {
   }
 
   @override
-  Future<void> updateRecipe(String uid, Recipe recipe) async {
+  Future<void> updateRecipe(
+    String uid,
+    Recipe recipe, {
+    bool includeFolderIds = false,
+  }) async {
     if (updateHandler != null) {
       await updateHandler!(uid, recipe);
     }

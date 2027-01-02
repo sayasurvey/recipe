@@ -42,7 +42,13 @@ class _FoldersScreenState extends ConsumerState<FoldersScreen> {
     }
     setState(() => _isSavingOrder = true);
     try {
-      final orderedIds = _reorderingList.map((f) => f.id).toList(growable: false);
+      final latestFolders = ref.read(foldersProvider).value;
+      final orderedIds = latestFolders == null
+          ? _reorderingList.map((f) => f.id).toList(growable: false)
+          : filterExistingFolderIds(
+              _reorderingList.map((f) => f.id),
+              latestFolders,
+            );
       final success = await ref
           .read(folderControllerProvider.notifier)
           .reorderFolders(orderedIds);
@@ -127,7 +133,6 @@ class _FoldersScreenState extends ConsumerState<FoldersScreen> {
   Widget build(BuildContext context) {
     ref.listenFolderError(context);
     final foldersAsync = ref.watch(foldersProvider);
-    final statsMap = ref.watch(folderStatsMapProvider);
     final folders = foldersAsync.value ?? const <RecipeFolder>[];
 
     return PopScope(
@@ -218,34 +223,40 @@ class _FoldersScreenState extends ConsumerState<FoldersScreen> {
                 itemBuilder: (context, index) {
                   final folder = _reorderingList[index];
                   final color = FolderStyle.resolveColor(folder.colorHex);
-                  final count = statsMap[folder.id]?.recipeCount ?? 0;
-                  return Card(
+                  return Consumer(
                     key: ValueKey(folder.id),
-                    margin: const EdgeInsets.only(bottom: 10),
-                    child: ListTile(
-                      leading: Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(10),
+                    builder: (context, ref, _) {
+                      final count = ref
+                          .watch(folderStatsByIdProvider(folder.id))
+                          .recipeCount;
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        child: ListTile(
+                          leading: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: color.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              FolderStyle.resolveIcon(folder.iconName),
+                              color: color,
+                            ),
+                          ),
+                          title: Text(
+                            folder.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text('$count件のレシピ'),
+                          trailing: ReorderableDragStartListener(
+                            index: index,
+                            child: const Icon(Icons.drag_handle_rounded),
+                          ),
                         ),
-                        child: Icon(
-                          FolderStyle.resolveIcon(folder.iconName),
-                          color: color,
-                        ),
-                      ),
-                      title: Text(
-                        folder.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text('$count件のレシピ'),
-                      trailing: ReorderableDragStartListener(
-                        index: index,
-                        child: const Icon(Icons.drag_handle_rounded),
-                      ),
-                    ),
+                      );
+                    },
                   );
                 },
               );
@@ -262,16 +273,21 @@ class _FoldersScreenState extends ConsumerState<FoldersScreen> {
               itemCount: folderList.length,
               itemBuilder: (context, index) {
                 final folder = folderList[index];
-                final stats = statsMap[folder.id] ?? const FolderStats();
-                return FolderGridCard(
+                return Consumer(
                   key: ValueKey(folder.id),
-                  folder: folder,
-                  stats: stats,
-                  onTap: () => context.push(
-                    AppRoutes.folderRecipesPath(folder.id),
-                  ),
-                  onEdit: () => _openEditSheet(folder),
-                  onDelete: () => _confirmAndDelete(folder, stats.recipeCount),
+                  builder: (context, ref, _) {
+                    final stats = ref.watch(folderStatsByIdProvider(folder.id));
+                    return FolderGridCard(
+                      folder: folder,
+                      stats: stats,
+                      onTap: () => context.push(
+                        AppRoutes.folderRecipesPath(folder.id),
+                      ),
+                      onEdit: () => _openEditSheet(folder),
+                      onDelete: () =>
+                          _confirmAndDelete(folder, stats.recipeCount),
+                    );
+                  },
                 );
               },
             );

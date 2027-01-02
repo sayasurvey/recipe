@@ -89,13 +89,20 @@ void main() {
       );
     });
 
-    test('不正なカラーHEXおよび負の sortOrder を拒否する', () {
+    test('不正なカラーHEX、未定義アイコン名、負の sortOrder を拒否する', () {
       const badColor = RecipeFolder(
         id: 'f1',
         name: 'テスト',
         colorHex: 'red',
       );
       expect(FolderValidator.validateForSave(badColor), isNotNull);
+
+      const badIcon = RecipeFolder(
+        id: 'f1',
+        name: 'テスト',
+        iconName: 'unknown_icon',
+      );
+      expect(FolderValidator.validateForSave(badIcon), isNotNull);
 
       const badOrder = RecipeFolder(
         id: 'f1',
@@ -110,8 +117,16 @@ void main() {
     test('未知のアイコン名と不正なカラーはデフォルト値へフォールバックする', () {
       expect(FolderStyle.resolveIcon('unknown_icon'), Icons.folder_rounded);
       expect(FolderStyle.resolveIcon('timer'), Icons.timer_rounded);
+      expect(FolderStyle.resolveIcon('  timer  '), Icons.timer_rounded);
       expect(FolderStyle.resolveColor('invalid'), FolderStyle.parseDefaultColor());
+      expect(FolderStyle.resolveColor('ff7043'), const Color(0xFFFF7043));
       expect(FolderStyle.normalizeColorHex('#ff7043'), '#FF7043');
+      expect(FolderStyle.normalizeColorHex('ff7043'), '#FF7043');
+      expect(FolderStyle.normalizeColorHex('80ff7043'), '#80FF7043');
+      expect(
+        FolderStyle.normalizeColorHex('invalid'),
+        RecipeFolder.defaultColorHex,
+      );
     });
   });
 }

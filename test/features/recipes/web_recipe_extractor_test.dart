@@ -458,7 +458,7 @@ void main() {
       final shortInfo = extractLemon8PageInfo(shortOnlyHtml);
       expect(shortInfo.title, '簡単サラダ');
       expect(shortInfo.bodyText, contains('きゅうり 1本'));
-      expect(shortInfo.thumbnailUrl, 'https://img.example.com/salad.webp');
+      expect(shortInfo.thumbnailUrl, isNull);
     });
 
     test('__remixContext が無く汎用 og:description かつ本文が空の場合は bodyText が null', () {
@@ -585,7 +585,7 @@ void main() {
       expect(info.bodyText, isNull);
     });
 
-    test('危険な largeImage.url を拒否し、og:image へフォールバックする', () {
+    test('危険な largeImage.url を拒否し、og:image にはフォールバックしない', () {
       const html = '''
       <html>
         <head>
@@ -600,7 +600,7 @@ void main() {
       ''';
       expect(
         extractLemon8PageInfo(html).thumbnailUrl,
-        'https://img.example.com/safe.webp',
+        isNull,
       );
 
       const privateIpHtml = '''
@@ -1011,6 +1011,205 @@ void main() {
         Recipe.maxCookingTimeMinutes,
       );
       expect(clamped.previewImageUrl, isNull);
+    });
+  });
+
+  group('isOgpGeneratorImageUrl / extractCookpadMainImageUrl', () {
+    test('og-image.cookpad.com などの OGP 生成専用ホストを判定する', () {
+      expect(
+        isOgpGeneratorImageUrl(
+          'https://og-image.cookpad.com/global/jp/recipe/18442207?t=1796534302',
+        ),
+        isTrue,
+      );
+      expect(
+        isOgpGeneratorImageUrl('https://OG-IMAGE.COOKPAD.COM/global/jp/recipe/1'),
+        isTrue,
+      );
+      expect(
+        isOgpGeneratorImageUrl(
+          'https://img-global-jp.cpcdn.com/recipes/1716851/680x781cq80/photo.jpg',
+        ),
+        isFalse,
+      );
+      expect(
+        isOgpGeneratorImageUrl('https://my-og-image.example.com/photo.jpg'),
+        isFalse,
+      );
+      expect(isOgpGeneratorImageUrl(''), isFalse);
+      expect(isOgpGeneratorImageUrl('not-a-valid-url'), isFalse);
+      expect(isOgpGeneratorImageUrl(null), isFalse);
+    });
+
+    test('クックパッド HTML の recipe_image からメイン料理写真を抽出する', () {
+      const html = '''
+      <html>
+        <head>
+          <meta property="og:image" content="https://og-image.cookpad.com/global/jp/recipe/18442207?t=1">
+        </head>
+        <body>
+          <div id="recipe_image" class="image">
+            <picture>
+              <img alt="☆親子丼☆-レシピのメイン写真" loading="eager" fetchpriority="high" width="680" height="781" src="https://img-global-jp.cpcdn.com/recipes/1716851/680x781cq80/photo.jpg" />
+            </picture>
+          </div>
+          <img src="https://img-global-jp.cpcdn.com/steps/24426510/400x400cq80/photo.jpg" />
+        </body>
+      </html>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(html),
+        'https://img-global-jp.cpcdn.com/recipes/1716851/680x781cq80/photo.jpg',
+      );
+    });
+
+    test('id="recipe_image" がない場合は fetchpriority="high" / loading="eager" を優先する', () {
+      const html = '''
+      <html>
+        <body>
+          <img src="https://img-global-jp.cpcdn.com/recipes/111/400x400cq80/first.jpg" />
+          <img fetchpriority="high" src="https://img-global-jp.cpcdn.com/recipes/222/680x781cq80/high.jpg" />
+        </body>
+      </html>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(html),
+        'https://img-global-jp.cpcdn.com/recipes/222/680x781cq80/high.jpg',
+      );
+
+      const eagerHtml = '''
+      <html>
+        <body>
+          <img src="https://img-global-jp.cpcdn.com/recipes/111/400x400cq80/first.jpg" />
+          <img loading="eager" src="https://img-global-jp.cpcdn.com/recipes/333/680x781cq80/eager.jpg" />
+        </body>
+      </html>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(eagerHtml),
+        'https://img-global-jp.cpcdn.com/recipes/333/680x781cq80/eager.jpg',
+      );
+    });
+
+    test('優先属性もない場合は最初の cpcdn.com/recipes/ 画像にフォールバックする', () {
+      const html = '''
+      <html>
+        <body>
+          <img src="https://img-global-jp.cpcdn.com/steps/999/400x400cq80/step.jpg" />
+          <img src="https://img-global-jp.cpcdn.com/recipes/444/400x400cq80/fallback.jpg" />
+        </body>
+      </html>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(html),
+        'https://img-global-jp.cpcdn.com/recipes/444/400x400cq80/fallback.jpg',
+      );
+    });
+
+    test('別ホスト・/steps/・http://・プライベートIP・data-id・コメント/script 内は除外する', () {
+      const html = '''
+      <html>
+        <head>
+          <script>
+            var fake = '<div id="recipe_image"><img src="https://img-global-jp.cpcdn.com/recipes/1/photo.jpg" /></div>';
+          </script>
+          <style>/* <img src="https://img-global-jp.cpcdn.com/recipes/2/photo.jpg" /> */</style>
+        </head>
+        <body>
+          <!-- <div id="recipe_image"><img src="https://img-global-jp.cpcdn.com/recipes/3/photo.jpg" /></div> -->
+          <div data-id="recipe_image">
+            <img src="https://img-global-jp.cpcdn.com/recipes/4/wrong.jpg" />
+          </div>
+          <div id="recipe_image">
+            <img src="https://example.com/recipes/5/other_host.jpg" />
+            <img src="https://img-global-jp.cpcdn.com/steps/6/step.jpg" />
+            <img src="http://img-global-jp.cpcdn.com/recipes/7/insecure.jpg" />
+            <img src="https://127.0.0.1/recipes/8/private.jpg" />
+          </div>
+          <img fetchpriority="high" src="https://img-global-jp.cpcdn.com/recipes/9/valid.jpg" />
+        </body>
+      </html>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(html),
+        'https://img-global-jp.cpcdn.com/recipes/9/valid.jpg',
+      );
+    });
+
+    test('HTML エンティティ・クォート種別・偽終了タグ・属性値内文字列・要素境界を正しく扱う', () {
+      // 1. &amp; を含む src / シングルクォート / クォート無し
+      const entityHtml = '''
+      <div id="recipe_image">
+        <img src="https://img-global-jp.cpcdn.com/recipes/10/photo.jpg?w=680&amp;q=80" />
+      </div>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(entityHtml),
+        'https://img-global-jp.cpcdn.com/recipes/10/photo.jpg?w=680&q=80',
+      );
+
+      const singleQuoteHtml = '''
+      <div id='recipe_image'>
+        <img src='https://img-global-jp.cpcdn.com/recipes/11/single.jpg' />
+      </div>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(singleQuoteHtml),
+        'https://img-global-jp.cpcdn.com/recipes/11/single.jpg',
+      );
+
+      const unquotedHtml = '''
+      <div id=recipe_image>
+        <img src=https://img-global-jp.cpcdn.com/recipes/12/unquoted.jpg>
+      </div>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(unquotedHtml),
+        'https://img-global-jp.cpcdn.com/recipes/12/unquoted.jpg',
+      );
+
+      // 2. 偽終了タグ </scriptfoo> で閉じないこと & 属性値内の <script> を誤スキップしないこと
+      const trickyScriptHtml = '''
+      <script>
+        var s = "</scriptfoo><img src='https://img-global-jp.cpcdn.com/recipes/13/fake.jpg' />";
+      </script>
+      <div data-note="<script>" id="recipe_image">
+        <img src="https://img-global-jp.cpcdn.com/recipes/14/real.jpg" />
+      </div>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(trickyScriptHtml),
+        'https://img-global-jp.cpcdn.com/recipes/14/real.jpg',
+      );
+
+      // 3. 未終了の <script> / <!-- では null を返す
+      expect(
+        extractCookpadMainImageUrl(
+          '<script><img src="https://img-global-jp.cpcdn.com/recipes/15/unclosed.jpg" />',
+        ),
+        isNull,
+      );
+      expect(
+        extractCookpadMainImageUrl(
+          '<!-- <img src="https://img-global-jp.cpcdn.com/recipes/16/unclosed.jpg" />',
+        ),
+        isNull,
+      );
+
+      // 4. id="recipe_image" 内に有効画像が無い場合は後続の関連画像ではなく fetchpriority="high" を優先
+      const emptyContainerHtml = '''
+      <div id="recipe_image">
+        <div class="inner"><span>no image</span></div>
+      </div>
+      <section class="related">
+        <img src="https://img-global-jp.cpcdn.com/recipes/17/related.jpg" />
+      </section>
+      <img fetchpriority="high" src="https://img-global-jp.cpcdn.com/recipes/18/high.jpg" />
+      ''';
+      expect(
+        extractCookpadMainImageUrl(emptyContainerHtml),
+        'https://img-global-jp.cpcdn.com/recipes/18/high.jpg',
+      );
     });
   });
 }

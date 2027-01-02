@@ -1,6 +1,5 @@
 import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_parser.dart';
-import 'package:recipe_pocket/features/recipes/data/web_url_utils.dart';
 
 final RegExp _titleTagRegex = RegExp(
   r'<title\b[^>]*>([\s\S]*?)</title>',
@@ -36,25 +35,6 @@ String? extractHtmlTitle(String html, {Map<String, String>? metaMap}) {
     return null;
   }
   return nullableTrimmedText(decodeHtmlEntities(match.group(1)!));
-}
-
-/// HTML からプレビュー画像 URL（`og:image` / `twitter:image`）を抽出する。
-///
-/// 既に [extractMetaContents] を呼び出し済みの場合は [metaMap] を渡して重複走査を避ける。
-String? extractPreviewImageUrlFromHtml(
-  String html, {
-  Map<String, String>? metaMap,
-}) {
-  final resolvedMeta = metaMap ?? extractMetaContents(html);
-  final ogImage = resolvedMeta['og:image'];
-  if (ogImage != null) {
-    final valid = validateSafeImageUrl(ogImage);
-    if (valid != null) {
-      return valid;
-    }
-  }
-  final twitterImage = resolvedMeta['twitter:image'];
-  return validateSafeImageUrl(twitterImage);
 }
 
 /// HTML の `<head>...</head>` 範囲を返す。巨大 HTML や未終了タグに備えて先頭 64KB を上限に走査する。

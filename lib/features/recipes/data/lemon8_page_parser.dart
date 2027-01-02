@@ -142,7 +142,6 @@ Lemon8PageInfo extractLemon8PageInfo(
 
   final resolvedMeta = metaMap ?? extractMetaContents(html);
   title ??= _cleanLemon8MetaTitle(resolvedMeta['og:title']);
-  thumbnailUrl ??= extractPreviewImageUrlFromHtml(html, metaMap: resolvedMeta);
 
   final rawMetaDesc =
       resolvedMeta['og:description'] ?? resolvedMeta['description'];

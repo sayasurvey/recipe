@@ -70,9 +70,6 @@ YouTubePageInfo extractYouTubePageInfo(String html, {String? videoId}) {
   final metaMap = extractMetaContents(html);
   title ??= metaMap['og:title'];
   description ??= metaMap['og:description'] ?? metaMap['description'];
-  thumbnailUrl ??= validateSafeImageUrl(
-    metaMap['og:image'] ?? metaMap['twitter:image'],
-  );
   if (thumbnailUrl == null && isValidYouTubeVideoId(videoId)) {
     final safeVideoId = videoId!.trim();
     thumbnailUrl = validateSafeImageUrl(

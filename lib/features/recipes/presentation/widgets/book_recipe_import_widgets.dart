@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/constants/ai_config.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_ai_service.dart';
@@ -125,6 +127,7 @@ class ExtractedRecipeCard extends StatelessWidget {
     required this.onGenerateImage,
     required this.onEditInForm,
     this.showSelectionCheckbox = true,
+    this.fallbackImageBytes,
   });
 
   final ExtractedCandidateState candidate;
@@ -133,6 +136,49 @@ class ExtractedRecipeCard extends StatelessWidget {
   final VoidCallback onGenerateImage;
   final VoidCallback onEditInForm;
   final bool showSelectionCheckbox;
+
+  /// AI サムネ未生成時に表示する元ページの画像バイト列（`fetchReferenceImage` 経由で検証・取得済み）。
+  final Uint8List? fallbackImageBytes;
+
+  Widget _buildPlaceholderIcon(ColorScheme colorScheme) {
+    return Container(
+      color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+      child: Icon(
+        Icons.restaurant_menu_rounded,
+        color: colorScheme.primary.withValues(alpha: 0.7),
+      ),
+    );
+  }
+
+  Widget _buildThumbnail(ColorScheme colorScheme) {
+    if (candidate.isGeneratingImage) {
+      return Container(
+        color: colorScheme.surfaceContainerHighest,
+        child: const Center(
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+    if (candidate.thumbnail != null) {
+      return Image.memory(
+        candidate.thumbnail!.bytes,
+        fit: BoxFit.cover,
+        cacheWidth: 252,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => _buildPlaceholderIcon(colorScheme),
+      );
+    }
+    if (fallbackImageBytes != null && fallbackImageBytes!.isNotEmpty) {
+      return Image.memory(
+        fallbackImageBytes!,
+        fit: BoxFit.cover,
+        cacheWidth: 252,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => _buildPlaceholderIcon(colorScheme),
+      );
+    }
+    return _buildPlaceholderIcon(colorScheme);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -162,29 +208,7 @@ class ExtractedRecipeCard extends StatelessWidget {
                   child: SizedBox(
                     width: 84,
                     height: 84,
-                    child: candidate.isGeneratingImage
-                        ? Container(
-                            color: colorScheme.surfaceContainerHighest,
-                            child: const Center(
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          )
-                        : candidate.thumbnail != null
-                        ? Image.memory(
-                            candidate.thumbnail!.bytes,
-                            fit: BoxFit.cover,
-                            cacheWidth: 252,
-                            gaplessPlayback: true,
-                          )
-                        : Container(
-                            color: colorScheme.primaryContainer.withValues(
-                              alpha: 0.45,
-                            ),
-                            child: Icon(
-                              Icons.restaurant_menu_rounded,
-                              color: colorScheme.primary.withValues(alpha: 0.7),
-                            ),
-                          ),
+                    child: _buildThumbnail(colorScheme),
                   ),
                 ),
                 const SizedBox(width: 12),

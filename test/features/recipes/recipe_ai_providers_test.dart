@@ -90,7 +90,7 @@ class _FakeRecipeRepository extends Fake implements RecipeRepository {
 }
 
 void main() {
-  test('saveGeneratedThumbnail は保存成功後に旧画像を削除する', () async {
+  test('saveRecipeThumbnail は保存成功後に旧画像を削除する', () async {
     final storage = _FakeImageStorage();
     final repo = _FakeRecipeRepository();
 
@@ -109,7 +109,7 @@ void main() {
 
     final uploaded = await container
         .read(recipeImageUpdaterProvider)
-        .saveGeneratedThumbnail(
+        .saveRecipeThumbnail(
           recipe: const Recipe(
             id: 'r1',
             title: 'カレー',
@@ -127,7 +127,7 @@ void main() {
     expect(storage.deletedPaths, ['users/u1/recipes/r1_old.jpg']);
   });
 
-  test('saveGeneratedThumbnail で Firestore 更新失敗時は新アップロード画像をロールバック削除する', () async {
+  test('saveRecipeThumbnail で Firestore 更新失敗時は新アップロード画像をロールバック削除する', () async {
     final storage = _FakeImageStorage();
     final repo = _FakeRecipeRepository(shouldFailUpdateImage: true);
 
@@ -145,7 +145,7 @@ void main() {
     await container.read(authStateChangesProvider.future);
 
     await expectLater(
-      container.read(recipeImageUpdaterProvider).saveGeneratedThumbnail(
+      container.read(recipeImageUpdaterProvider).saveRecipeThumbnail(
         recipe: const Recipe(id: 'r1', title: 'カレー'),
         bytes: Uint8List.fromList([1, 2, 3]),
         mimeType: 'image/png',

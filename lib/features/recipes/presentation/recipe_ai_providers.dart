@@ -79,11 +79,12 @@ class RecipeImageUpdater {
   /// 既存レシピのサムネイル画像をアップロードして Firestore を更新する。
   ///
   /// Firestore 更新に失敗した場合は、孤立ファイル防止のため直前にアップロードした画像を削除する。
-  Future<UploadedRecipeImage> saveGeneratedThumbnail({
+  Future<UploadedRecipeImage> saveRecipeThumbnail({
     required Recipe recipe,
     required Uint8List bytes,
     required String mimeType,
-    required String prompt,
+    String? prompt,
+    RecipeImageSource imageSource = RecipeImageSource.aiGenerated,
   }) async {
     final uid = await resolveCurrentUid(_ref);
     if (uid == null) {
@@ -104,8 +105,10 @@ class RecipeImageUpdater {
         recipeId: recipe.id,
         imageUrl: uploaded.downloadUrl,
         imageStoragePath: uploaded.storagePath,
-        imageSource: RecipeImageSource.aiGenerated,
-        imagePrompt: prompt,
+        imageSource: imageSource,
+        imagePrompt: imageSource == RecipeImageSource.aiGenerated
+            ? prompt
+            : null,
       );
     } catch (_) {
       await storage.deleteByPath(uploaded.storagePath, ownerUid: uid);
@@ -200,13 +203,16 @@ class RecipeImageUpdater {
     return List.unmodifiable(failedRecipeIds);
   }
 
-  /// 新規レシピと生成済みサムネイル（任意）をまとめて登録する。
+  /// 新規レシピとサムネイル（任意）をまとめて登録する。
   ///
+  /// AI 生成サムネイルは [thumbnail] に、元ページ画像やユーザー写真は [photoThumbnail] に渡す。
   /// レシピ本体の保存が成功したあとにサムネイル画像のアップロードだけが失敗した場合は、
   /// 呼び出し元で再試行による重複登録が起きないよう [CreatedRecipeResult.recipeId] を返す。
   Future<CreatedRecipeResult> createRecipeWithOptionalThumbnail({
     required Recipe recipe,
     GeneratedRecipeImage? thumbnail,
+    RecipePhotoInput? photoThumbnail,
+    RecipeImageSource imageSource = RecipeImageSource.aiGenerated,
   }) async {
     final uid = await resolveCurrentUid(_ref);
     if (uid == null) {
@@ -216,23 +222,33 @@ class RecipeImageUpdater {
     final repository = _ref.read(recipeRepositoryProvider);
     final recipeId = await repository.createRecipe(uid, recipe);
 
-    if (thumbnail != null) {
+    final bytes = thumbnail?.bytes ?? photoThumbnail?.bytes;
+    final mimeType = thumbnail?.mimeType ?? photoThumbnail?.mimeType;
+    final resolvedSource = thumbnail != null
+        ? imageSource
+        : RecipeImageSource.userPhoto;
+    final resolvedPrompt =
+        thumbnail != null && resolvedSource == RecipeImageSource.aiGenerated
+        ? thumbnail.prompt
+        : null;
+
+    if (bytes != null && mimeType != null) {
       final storage = _ref.read(recipeImageStorageProvider);
       UploadedRecipeImage? uploaded;
       try {
         uploaded = await storage.uploadRecipeImage(
           uid: uid,
           recipeId: recipeId,
-          bytes: thumbnail.bytes,
-          mimeType: thumbnail.mimeType,
+          bytes: bytes,
+          mimeType: mimeType,
         );
         await repository.updateRecipeImage(
           uid,
           recipeId: recipeId,
           imageUrl: uploaded.downloadUrl,
           imageStoragePath: uploaded.storagePath,
-          imageSource: RecipeImageSource.aiGenerated,
-          imagePrompt: thumbnail.prompt,
+          imageSource: resolvedSource,
+          imagePrompt: resolvedPrompt,
         );
       } catch (e, st) {
         if (uploaded != null) {

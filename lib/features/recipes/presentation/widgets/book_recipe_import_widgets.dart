@@ -165,6 +165,7 @@ class ExtractedRecipeCard extends StatelessWidget {
         fit: BoxFit.cover,
         cacheWidth: 252,
         gaplessPlayback: true,
+        errorBuilder: (_, _, _) => _buildPlaceholderIcon(colorScheme),
       );
     }
     if (fallbackImageBytes != null && fallbackImageBytes!.isNotEmpty) {
@@ -173,6 +174,7 @@ class ExtractedRecipeCard extends StatelessWidget {
         fit: BoxFit.cover,
         cacheWidth: 252,
         gaplessPlayback: true,
+        errorBuilder: (_, _, _) => _buildPlaceholderIcon(colorScheme),
       );
     }
     return _buildPlaceholderIcon(colorScheme);

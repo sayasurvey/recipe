@@ -1023,11 +1023,21 @@ void main() {
         isTrue,
       );
       expect(
+        isOgpGeneratorImageUrl('https://OG-IMAGE.COOKPAD.COM/global/jp/recipe/1'),
+        isTrue,
+      );
+      expect(
         isOgpGeneratorImageUrl(
           'https://img-global-jp.cpcdn.com/recipes/1716851/680x781cq80/photo.jpg',
         ),
         isFalse,
       );
+      expect(
+        isOgpGeneratorImageUrl('https://my-og-image.example.com/photo.jpg'),
+        isFalse,
+      );
+      expect(isOgpGeneratorImageUrl(''), isFalse);
+      expect(isOgpGeneratorImageUrl('not-a-valid-url'), isFalse);
       expect(isOgpGeneratorImageUrl(null), isFalse);
     });
 
@@ -1123,6 +1133,82 @@ void main() {
       expect(
         extractCookpadMainImageUrl(html),
         'https://img-global-jp.cpcdn.com/recipes/9/valid.jpg',
+      );
+    });
+
+    test('HTML エンティティ・クォート種別・偽終了タグ・属性値内文字列・要素境界を正しく扱う', () {
+      // 1. &amp; を含む src / シングルクォート / クォート無し
+      const entityHtml = '''
+      <div id="recipe_image">
+        <img src="https://img-global-jp.cpcdn.com/recipes/10/photo.jpg?w=680&amp;q=80" />
+      </div>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(entityHtml),
+        'https://img-global-jp.cpcdn.com/recipes/10/photo.jpg?w=680&q=80',
+      );
+
+      const singleQuoteHtml = '''
+      <div id='recipe_image'>
+        <img src='https://img-global-jp.cpcdn.com/recipes/11/single.jpg' />
+      </div>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(singleQuoteHtml),
+        'https://img-global-jp.cpcdn.com/recipes/11/single.jpg',
+      );
+
+      const unquotedHtml = '''
+      <div id=recipe_image>
+        <img src=https://img-global-jp.cpcdn.com/recipes/12/unquoted.jpg>
+      </div>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(unquotedHtml),
+        'https://img-global-jp.cpcdn.com/recipes/12/unquoted.jpg',
+      );
+
+      // 2. 偽終了タグ </scriptfoo> で閉じないこと & 属性値内の <script> を誤スキップしないこと
+      const trickyScriptHtml = '''
+      <script>
+        var s = "</scriptfoo><img src='https://img-global-jp.cpcdn.com/recipes/13/fake.jpg' />";
+      </script>
+      <div data-note="<script>" id="recipe_image">
+        <img src="https://img-global-jp.cpcdn.com/recipes/14/real.jpg" />
+      </div>
+      ''';
+      expect(
+        extractCookpadMainImageUrl(trickyScriptHtml),
+        'https://img-global-jp.cpcdn.com/recipes/14/real.jpg',
+      );
+
+      // 3. 未終了の <script> / <!-- では null を返す
+      expect(
+        extractCookpadMainImageUrl(
+          '<script><img src="https://img-global-jp.cpcdn.com/recipes/15/unclosed.jpg" />',
+        ),
+        isNull,
+      );
+      expect(
+        extractCookpadMainImageUrl(
+          '<!-- <img src="https://img-global-jp.cpcdn.com/recipes/16/unclosed.jpg" />',
+        ),
+        isNull,
+      );
+
+      // 4. id="recipe_image" 内に有効画像が無い場合は後続の関連画像ではなく fetchpriority="high" を優先
+      const emptyContainerHtml = '''
+      <div id="recipe_image">
+        <div class="inner"><span>no image</span></div>
+      </div>
+      <section class="related">
+        <img src="https://img-global-jp.cpcdn.com/recipes/17/related.jpg" />
+      </section>
+      <img fetchpriority="high" src="https://img-global-jp.cpcdn.com/recipes/18/high.jpg" />
+      ''';
+      expect(
+        extractCookpadMainImageUrl(emptyContainerHtml),
+        'https://img-global-jp.cpcdn.com/recipes/18/high.jpg',
       );
     });
   });

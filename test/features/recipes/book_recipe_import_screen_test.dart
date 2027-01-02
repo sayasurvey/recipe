@@ -118,11 +118,11 @@ class _FakeRecipeImageUpdater extends Fake implements RecipeImageUpdater {
   final List<String> attachedRecipeIds = [];
 
   @override
-  Future<UploadedRecipeImage> saveGeneratedThumbnail({
+  Future<UploadedRecipeImage> saveRecipeThumbnail({
     required Recipe recipe,
     required Uint8List bytes,
     required String mimeType,
-    required String prompt,
+    String? prompt,
     RecipeImageSource imageSource = RecipeImageSource.aiGenerated,
   }) async {
     savedThumbnailCallCount++;
@@ -140,6 +140,7 @@ class _FakeRecipeImageUpdater extends Fake implements RecipeImageUpdater {
   Future<CreatedRecipeResult> createRecipeWithOptionalThumbnail({
     required Recipe recipe,
     GeneratedRecipeImage? thumbnail,
+    RecipePhotoInput? photoThumbnail,
     RecipeImageSource imageSource = RecipeImageSource.aiGenerated,
   }) async {
     callCount++;
@@ -1166,6 +1167,7 @@ void main() {
     Widget buildCard({
       GeneratedRecipeImage? thumbnail,
       Uint8List? fallbackImageBytes,
+      bool isGeneratingImage = false,
     }) {
       return MaterialApp(
         home: Scaffold(
@@ -1179,6 +1181,7 @@ void main() {
                 ),
               ),
               thumbnail: thumbnail,
+              isGeneratingImage: isGeneratingImage,
             ),
             isBusy: false,
             fallbackImageBytes: fallbackImageBytes,
@@ -1227,6 +1230,32 @@ void main() {
       await tester.pumpWidget(buildCard(fallbackImageBytes: Uint8List(0)));
       await tester.pump();
       expect(find.byType(Image), findsNothing);
+      expect(find.byIcon(Icons.restaurant_menu_rounded), findsOneWidget);
+    });
+
+    testWidgets('isGeneratingImage が true のときは fallbackImageBytes よりスピナーを優先する', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildCard(
+          fallbackImageBytes: _tinyPngBytes,
+          isGeneratingImage: true,
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
+    });
+
+    testWidgets('fallbackImageBytes が破損している場合はプレースホルダーアイコンへフォールバックする', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildCard(
+          fallbackImageBytes: Uint8List.fromList([0, 1, 2, 3, 4]),
+        ),
+      );
+      await tester.pumpAndSettle();
       expect(find.byIcon(Icons.restaurant_menu_rounded), findsOneWidget);
     });
   });
@@ -1284,11 +1313,11 @@ class _DelayedThumbnailUpdater extends Fake implements RecipeImageUpdater {
   final Completer<UploadedRecipeImage> completer;
 
   @override
-  Future<UploadedRecipeImage> saveGeneratedThumbnail({
+  Future<UploadedRecipeImage> saveRecipeThumbnail({
     required Recipe recipe,
     required Uint8List bytes,
     required String mimeType,
-    required String prompt,
+    String? prompt,
     RecipeImageSource imageSource = RecipeImageSource.aiGenerated,
   }) {
     return completer.future;

@@ -166,7 +166,7 @@ class _RecipeImageGenSheetState extends ConsumerState<_RecipeImageGenSheet> {
     });
 
     try {
-      await ref.read(recipeImageUpdaterProvider).saveGeneratedThumbnail(
+      await ref.read(recipeImageUpdaterProvider).saveRecipeThumbnail(
         recipe: widget.recipe,
         bytes: preview.bytes,
         mimeType: preview.mimeType,

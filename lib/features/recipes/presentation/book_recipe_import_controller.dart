@@ -308,7 +308,7 @@ class BookRecipeImportController extends Notifier<BookRecipeImportState> {
       statusMessage: 'サムネイル画像を保存しています...',
     );
     try {
-      await ref.read(recipeImageUpdaterProvider).saveGeneratedThumbnail(
+      await ref.read(recipeImageUpdaterProvider).saveRecipeThumbnail(
         recipe: candidate.extracted.recipe.copyWith(id: recipeId),
         bytes: thumbnail.bytes,
         mimeType: thumbnail.mimeType,

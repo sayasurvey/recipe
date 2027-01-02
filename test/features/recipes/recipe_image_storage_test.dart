@@ -700,7 +700,7 @@ void main() {
   });
 
   group('RecipeImageUpdater', () {
-    test('userPhoto 指定時は saveGeneratedThumbnail / createRecipeWithOptionalThumbnail で imagePrompt を null にする', () async {
+    test('userPhoto 指定時は saveRecipeThumbnail / createRecipeWithOptionalThumbnail で imagePrompt を null にする', () async {
       final repo = _RecordingRecipeRepository();
       final storage = _FakeRecipeImageStorage();
       final container = ProviderContainer(
@@ -725,7 +725,7 @@ void main() {
         sourceType: RecipeSourceType.web,
       );
 
-      await updater.saveGeneratedThumbnail(
+      await updater.saveRecipeThumbnail(
         recipe: recipe,
         bytes: _validPngBytes,
         mimeType: 'image/png',
@@ -737,12 +737,10 @@ void main() {
 
       await updater.createRecipeWithOptionalThumbnail(
         recipe: recipe,
-        thumbnail: GeneratedRecipeImage(
+        photoThumbnail: RecipePhotoInput(
           bytes: _validPngBytes,
           mimeType: 'image/png',
-          prompt: 'should-also-be-null',
         ),
-        imageSource: RecipeImageSource.userPhoto,
       );
       expect(repo.lastImageSource, RecipeImageSource.userPhoto);
       expect(repo.lastImagePrompt, isNull);

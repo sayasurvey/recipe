@@ -351,7 +351,7 @@ void main() {
     expect(fakeRepo.favoriteUpdates, [(recipeId: 'r1', isFavorite: false)]);
   });
 
-  testWidgets('所属フォルダチップ表示・タップ遷移とフォルダ編集シート起動ができる', (tester) async {
+  testWidgets('所属フォルダチップ表示とタップ遷移ができ、フォルダ追加・編集ボタンは表示されない', (tester) async {
     await tester.pumpWidget(
       _buildDetailTestApp(
         recipeState: AsyncData(_sampleRecipe(folderIds: ['f1'])),
@@ -361,17 +361,23 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('平日15分'), findsOneWidget);
-    expect(find.text('フォルダ編集'), findsOneWidget);
-
-    await tester.tap(find.text('フォルダ編集'));
-    await tester.pumpAndSettle();
-    expect(find.text('フォルダ設定'), findsOneWidget);
-
-    Navigator.of(tester.element(find.text('フォルダ設定'))).pop();
-    await tester.pumpAndSettle();
+    expect(find.text('フォルダに追加'), findsNothing);
+    expect(find.text('フォルダ編集'), findsNothing);
 
     await tester.tap(find.text('平日15分'));
     await tester.pumpAndSettle();
     expect(find.text('フォルダ画面:f1'), findsOneWidget);
+  });
+
+  testWidgets('フォルダ未所属時にフォルダ追加ボタンが表示されない', (tester) async {
+    await tester.pumpWidget(
+      _buildDetailTestApp(
+        recipeState: AsyncData(_sampleRecipe()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('フォルダに追加'), findsNothing);
+    expect(find.text('フォルダ編集'), findsNothing);
   });
 }

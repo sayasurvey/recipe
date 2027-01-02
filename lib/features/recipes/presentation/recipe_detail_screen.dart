@@ -6,7 +6,6 @@ import 'package:recipe_pocket/core/router/app_router.dart';
 import 'package:recipe_pocket/features/folders/domain/folder.dart';
 import 'package:recipe_pocket/features/folders/domain/folder_style.dart';
 import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
-import 'package:recipe_pocket/features/folders/presentation/widgets/folder_assign_sheet.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
@@ -148,23 +147,6 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
           onDelete: () => _confirmAndDelete(recipe),
           onFolderTap: (folder) =>
               context.push(AppRoutes.folderRecipesPath(folder.id)),
-          onAssignFolders: () async {
-            final messenger = ScaffoldMessenger.of(context);
-            final updated = await showFolderAssignSheet(
-              context,
-              recipe: recipe,
-            );
-            if (updated == true && mounted) {
-              messenger
-                ..hideCurrentSnackBar()
-                ..showSnackBar(
-                  const SnackBar(
-                    content: Text('フォルダ設定を更新しました。'),
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-            }
-          },
           onGenerateImage: () async {
             final messenger = ScaffoldMessenger.of(context);
             final updated = await showRecipeImageGenSheet(
@@ -198,7 +180,6 @@ class _RecipeDetailBody extends StatelessWidget {
     required this.onEdit,
     required this.onDelete,
     required this.onFolderTap,
-    required this.onAssignFolders,
     required this.onGenerateImage,
   });
 
@@ -210,7 +191,6 @@ class _RecipeDetailBody extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final ValueChanged<RecipeFolder> onFolderTap;
-  final VoidCallback onAssignFolders;
   final VoidCallback onGenerateImage;
 
   @override
@@ -297,36 +277,27 @@ class _RecipeDetailBody extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final folder in assignedFolders)
-                      ActionChip(
-                        avatar: Icon(
-                          FolderStyle.resolveIcon(folder.iconName),
-                          size: 16,
-                          color: FolderStyle.resolveColor(folder.colorHex),
+                if (assignedFolders.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final folder in assignedFolders)
+                        ActionChip(
+                          avatar: Icon(
+                            FolderStyle.resolveIcon(folder.iconName),
+                            size: 16,
+                            color: FolderStyle.resolveColor(folder.colorHex),
+                          ),
+                          label: Text(folder.name),
+                          onPressed: isDeleting
+                              ? null
+                              : () => onFolderTap(folder),
                         ),
-                        label: Text(folder.name),
-                        onPressed: isDeleting
-                            ? null
-                            : () => onFolderTap(folder),
-                      ),
-                    ActionChip(
-                      avatar: Icon(
-                        Icons.create_new_folder_outlined,
-                        size: 16,
-                        color: colorScheme.primary,
-                      ),
-                      label: Text(
-                        assignedFolders.isEmpty ? 'フォルダに追加' : 'フォルダ編集',
-                      ),
-                      onPressed: isDeleting ? null : onAssignFolders,
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
                 if (_hasSourceDetail) ...[
                   const SizedBox(height: 12),
                   Card(

@@ -54,13 +54,41 @@ class RecipeController extends Notifier<AsyncValue<void>> {
   }
 
   /// 既存レシピを更新する。
-  Future<bool> updateRecipe(Recipe recipe) async {
+  ///
+  /// [includeFolderIds] を `true` にすると `folderIds` も同一リクエストでアトミックに更新する。
+  Future<bool> updateRecipe(
+    Recipe recipe, {
+    bool includeFolderIds = false,
+  }) async {
     final result = await _runAction<bool>(
       (uid) async {
-        await ref.read(recipeRepositoryProvider).updateRecipe(uid, recipe);
+        await ref
+            .read(recipeRepositoryProvider)
+            .updateRecipe(uid, recipe, includeFolderIds: includeFolderIds);
         return true;
       },
       fallbackErrorMessage: 'レシピの更新に失敗しました。',
+    );
+    return result ?? false;
+  }
+
+  /// レシピのお気に入り状態を更新する。
+  Future<bool> updateFavorite({
+    required String recipeId,
+    required bool isFavorite,
+  }) async {
+    final result = await _runAction<bool>(
+      (uid) async {
+        await ref
+            .read(recipeRepositoryProvider)
+            .updateRecipeFavorite(
+              uid,
+              recipeId: recipeId,
+              isFavorite: isFavorite,
+            );
+        return true;
+      },
+      fallbackErrorMessage: 'お気に入りの更新に失敗しました。',
     );
     return result ?? false;
   }

@@ -52,6 +52,19 @@ function validRecipeData(overrides = {}) {
   };
 }
 
+function validFolderData(overrides = {}) {
+  return {
+    id: 'f1',
+    name: '和食',
+    iconName: 'folder',
+    colorHex: '#D8603C',
+    sortOrder: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...overrides,
+  };
+}
+
 describe('Firestore Security Rules', () => {
   before(async () => {
     testEnv = await initializeTestEnvironment({
@@ -324,6 +337,18 @@ describe('Firestore Security Rules', () => {
           }),
         ),
       );
+      // folderIds 先頭要素の不正値（空文字・129文字・非string）
+      for (const badFirstFolderId of ['', 'f'.repeat(129), 123, null]) {
+        await assertFails(
+          setDoc(
+            doc(db, 'users/alice/recipes/fld_bad_item'),
+            validRecipeData({
+              id: 'fld_bad_item',
+              folderIds: [badFirstFolderId],
+            }),
+          ),
+        );
+      }
     });
   });
 
@@ -822,6 +847,315 @@ describe('Firestore Security Rules', () => {
             nutritionCount: 0,
           },
           updatedAt: serverTimestamp(),
+        }),
+      );
+    });
+  });
+
+  describe('folders', () => {
+    it('未認証ユーザー・他ユーザーはフォルダを読み書き・削除できない', async () => {
+      const initialTime = Timestamp.fromDate(new Date('2026-12-01T00:00:00Z'));
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(
+          doc(ctx.firestore(), 'users/alice/folders/f1'),
+          validFolderData({
+            createdAt: initialTime,
+            updatedAt: initialTime,
+          }),
+        );
+      });
+
+      const unauthDb = testEnv.unauthenticatedContext().firestore();
+      const bobDb = testEnv.authenticatedContext('bob').firestore();
+      for (const db of [unauthDb, bobDb]) {
+        const ref = doc(db, 'users/alice/folders/f1');
+        const newRef = doc(db, 'users/alice/folders/f2');
+        await assertFails(getDoc(ref));
+        await assertFails(setDoc(newRef, validFolderData({ id: 'f2' })));
+        await assertFails(
+          updateDoc(ref, {
+            name: '改ざん',
+            updatedAt: serverTimestamp(),
+          }),
+        );
+        await assertFails(deleteDoc(ref));
+      }
+    });
+
+    it('正常なフォルダを作成でき、8桁HEXカラーや100文字の名前も許可される', async () => {
+      const db = testEnv.authenticatedContext('alice').firestore();
+      await assertSucceeds(
+        setDoc(doc(db, 'users/alice/folders/f1'), validFolderData()),
+      );
+      await assertSucceeds(
+        setDoc(
+          doc(db, 'users/alice/folders/f2'),
+          validFolderData({
+            id: 'f2',
+            name: 'あ'.repeat(100),
+            colorHex: '#FFD8603C',
+            sortOrder: 1,
+          }),
+        ),
+      );
+    });
+
+    it('create 時に id 不一致・余剰フィールド・不正な各フィールドは拒否される', async () => {
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const past = Timestamp.fromDate(new Date('2026-01-01T00:00:00Z'));
+
+      // id と folderId の不一致 / null
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/folders/f1'),
+          validFolderData({ id: 'different' }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/folders/f1'),
+          validFolderData({ id: null }),
+        ),
+      );
+
+      // 余剰フィールド
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/folders/f1'),
+          validFolderData({ extraField: 'nope' }),
+        ),
+      );
+
+      // name 必須欠落・空・空白のみ・101文字
+      const noName = validFolderData();
+      delete noName.name;
+      await assertFails(setDoc(doc(db, 'users/alice/folders/f1'), noName));
+      for (const badName of ['', '   ', '\t\n', 'a'.repeat(101), null]) {
+        await assertFails(
+          setDoc(
+            doc(db, 'users/alice/folders/f1'),
+            validFolderData({ name: badName }),
+          ),
+        );
+      }
+
+      // iconName 許可リスト外・空文字・51文字・非string
+      for (const badIcon of ['unknown_icon', '', 'i'.repeat(51), null]) {
+        await assertFails(
+          setDoc(
+            doc(db, 'users/alice/folders/f1'),
+            validFolderData({ iconName: badIcon }),
+          ),
+        );
+      }
+
+      // colorHex 不正形式
+      for (const badColor of [
+        'red',
+        'D8603C',
+        '#12345',
+        '#1234567',
+        '#123456789',
+        '#GGG000',
+        '',
+        null,
+      ]) {
+        await assertFails(
+          setDoc(
+            doc(db, 'users/alice/folders/f1'),
+            validFolderData({ colorHex: badColor }),
+          ),
+        );
+      }
+
+      // sortOrder 欠落・負値・小数・文字列・null
+      const noSortOrder = validFolderData();
+      delete noSortOrder.sortOrder;
+      await assertFails(
+        setDoc(doc(db, 'users/alice/folders/f1'), noSortOrder),
+      );
+      for (const badOrder of [-1, 1.5, '0', null]) {
+        await assertFails(
+          setDoc(
+            doc(db, 'users/alice/folders/f1'),
+            validFolderData({ sortOrder: badOrder }),
+          ),
+        );
+      }
+
+      // createdAt / updatedAt の欠落・serverTimestamp 以外
+      const noCreated = validFolderData();
+      delete noCreated.createdAt;
+      await assertFails(setDoc(doc(db, 'users/alice/folders/f1'), noCreated));
+      const noUpdated = validFolderData();
+      delete noUpdated.updatedAt;
+      await assertFails(setDoc(doc(db, 'users/alice/folders/f1'), noUpdated));
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/folders/f1'),
+          validFolderData({ createdAt: past }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(db, 'users/alice/folders/f1'),
+          validFolderData({ updatedAt: past }),
+        ),
+      );
+    });
+
+    it('正常な update / reorder / delete を許可する', async () => {
+      const initialTime = Timestamp.fromDate(new Date('2026-12-01T00:00:00Z'));
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(
+          doc(ctx.firestore(), 'users/alice/folders/f1'),
+          validFolderData({
+            createdAt: initialTime,
+            updatedAt: initialTime,
+          }),
+        );
+      });
+
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const ref = doc(db, 'users/alice/folders/f1');
+
+      // toEditableFirestoreMap() 相当の更新
+      await assertSucceeds(
+        updateDoc(ref, {
+          name: '洋食',
+          iconName: 'restaurant',
+          colorHex: '#2E7D32',
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // reorderFolders() 相当の更新
+      await assertSucceeds(
+        updateDoc(ref, {
+          sortOrder: 3,
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // 削除
+      await assertSucceeds(deleteDoc(ref));
+    });
+
+    it('update 時に不正値・余剰フィールド・id不一致・createdAt/updatedAt改ざんは拒否される', async () => {
+      const initialTime = Timestamp.fromDate(new Date('2026-12-01T00:00:00Z'));
+      const otherTime = Timestamp.fromDate(new Date('2026-12-02T00:00:00Z'));
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const adminDb = ctx.firestore();
+        await setDoc(
+          doc(adminDb, 'users/alice/folders/f1'),
+          validFolderData({
+            createdAt: initialTime,
+            updatedAt: initialTime,
+          }),
+        );
+        const noCreated = validFolderData({
+          id: 'f_no_created',
+          updatedAt: initialTime,
+        });
+        delete noCreated.createdAt;
+        await setDoc(
+          doc(adminDb, 'users/alice/folders/f_no_created'),
+          noCreated,
+        );
+        const noName = validFolderData({
+          id: 'f_no_name',
+          createdAt: initialTime,
+          updatedAt: initialTime,
+        });
+        delete noName.name;
+        await setDoc(doc(adminDb, 'users/alice/folders/f_no_name'), noName);
+      });
+
+      const db = testEnv.authenticatedContext('alice').firestore();
+      const ref = doc(db, 'users/alice/folders/f1');
+
+      // 余剰フィールド
+      await assertFails(
+        updateDoc(ref, {
+          extraField: 'nope',
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // id 不一致
+      await assertFails(
+        updateDoc(ref, {
+          id: 'other',
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // name 空・空白・101文字
+      for (const badName of ['', '   ', 'a'.repeat(101)]) {
+        await assertFails(
+          updateDoc(ref, {
+            name: badName,
+            updatedAt: serverTimestamp(),
+          }),
+        );
+      }
+
+      // name 欠落の既存ドキュメントに対する更新（reorderFolders 相当の部分更新）
+      await assertFails(
+        updateDoc(doc(db, 'users/alice/folders/f_no_name'), {
+          sortOrder: 1,
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // iconName 許可リスト外・空文字・51文字・非string
+      for (const badIcon of ['unknown_icon', '', 'i'.repeat(51), null]) {
+        await assertFails(
+          updateDoc(ref, {
+            iconName: badIcon,
+            updatedAt: serverTimestamp(),
+          }),
+        );
+      }
+
+      // colorHex 不正形式
+      await assertFails(
+        updateDoc(ref, {
+          colorHex: 'invalid',
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // sortOrder 負値
+      await assertFails(
+        updateDoc(ref, {
+          sortOrder: -1,
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // createdAt の変更・後付け
+      await assertFails(
+        updateDoc(ref, {
+          name: '変更',
+          createdAt: otherTime,
+          updatedAt: serverTimestamp(),
+        }),
+      );
+      await assertFails(
+        updateDoc(doc(db, 'users/alice/folders/f_no_created'), {
+          name: '後付け',
+          createdAt: otherTime,
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // updatedAt 欠落 / serverTimestamp 以外
+      await assertFails(updateDoc(ref, { name: 'updatedAt無し' }));
+      await assertFails(
+        updateDoc(ref, {
+          name: 'updatedAt過去',
+          updatedAt: otherTime,
         }),
       );
     });

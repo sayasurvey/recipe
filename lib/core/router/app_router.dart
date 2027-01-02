@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
 import 'package:recipe_pocket/features/auth/presentation/login_screen.dart';
+import 'package:recipe_pocket/features/folders/presentation/folder_recipes_screen.dart';
 import 'package:recipe_pocket/features/folders/presentation/folders_screen.dart';
 import 'package:recipe_pocket/features/home/presentation/home_screen.dart';
 import 'package:recipe_pocket/features/home/presentation/main_shell_screen.dart';
@@ -22,6 +23,7 @@ class AppRoutes {
   static const String login = '/login';
   static const String home = '/';
   static const String folders = '/folders';
+  static const String folderRecipes = '/folders/:id';
   static const String settings = '/settings';
   static const String recipeCreate = '/recipes/new';
   static const String recipeBookImport = '/recipes/import/book';
@@ -29,6 +31,8 @@ class AppRoutes {
   static const String recipeDetail = '/recipes/:id';
   static const String recipeEdit = '/recipes/:id/edit';
 
+  static String folderRecipesPath(String id) =>
+      '/folders/${Uri.encodeComponent(id)}';
   static String recipeDetailPath(String id) =>
       '/recipes/${Uri.encodeComponent(id)}';
   static String recipeEditPath(String id) =>
@@ -189,6 +193,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.recipeUrlImport,
         name: 'recipeUrlImport',
         builder: (context, state) => const UrlRecipeImportScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.folderRecipes,
+        name: 'folderRecipes',
+        builder: (context, state) => FolderRecipesScreen(
+          folderId: state.pathParameters['id'] ?? '',
+        ),
       ),
       GoRoute(
         path: AppRoutes.recipeDetail,

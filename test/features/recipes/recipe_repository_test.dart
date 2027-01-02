@@ -893,5 +893,76 @@ void main() {
         ),
       );
     });
+
+    test('normalizeAndValidateFolderIds はトリム・重複排除・件数上限・不正IDを検証する', () {
+      expect(
+        RecipeRepository.normalizeAndValidateFolderIds([
+          ' f1 ',
+          '',
+          'f1',
+          'f2',
+        ]),
+        ['f1', 'f2'],
+      );
+      expect(
+        () => RecipeRepository.normalizeAndValidateFolderIds(
+          List.generate(Recipe.maxFolderIds + 1, (i) => 'f_$i'),
+        ),
+        throwsA(isA<RecipeFailure>()),
+      );
+      expect(
+        () => RecipeRepository.normalizeAndValidateFolderIds(['a/b']),
+        throwsA(isA<RecipeFailure>()),
+      );
+    });
+
+    test('updateRecipeFolders と updateRecipeFavorite が対象項目のみ更新する', () async {
+      final firestore = _FakeFirestore();
+      firestore.store['users/user_1/recipes/r1'] = {
+        'id': 'r1',
+        'title': '親子丼',
+        'isFavorite': false,
+        'folderIds': ['f1'],
+      };
+      final repo = RecipeRepository(firestore: firestore);
+
+      await repo.updateRecipeFavorite(
+        'user_1',
+        recipeId: 'r1',
+        isFavorite: true,
+      );
+      expect(firestore.store['users/user_1/recipes/r1']!['isFavorite'], isTrue);
+      expect(
+        firestore.store['users/user_1/recipes/r1']!['updatedAt'],
+        isA<FieldValue>(),
+      );
+
+      await repo.updateRecipeFolders(
+        'user_1',
+        recipeId: 'r1',
+        folderIds: [' f2 ', 'f2', ''],
+      );
+      expect(firestore.store['users/user_1/recipes/r1']!['folderIds'], ['f2']);
+      expect(firestore.store['users/user_1/recipes/r1']!['title'], '親子丼');
+    });
+
+    test('updateRecipe(includeFolderIds: true) は folderIds を同一リクエストで更新する', () async {
+      final firestore = _FakeFirestore();
+      firestore.store['users/user_1/recipes/r1'] = {
+        'id': 'r1',
+        'title': '旧タイトル',
+        'folderIds': ['f1'],
+      };
+      final repo = RecipeRepository(firestore: firestore);
+
+      await repo.updateRecipe(
+        'user_1',
+        const Recipe(id: 'r1', title: '新タイトル', folderIds: [' f2 ', 'f2']),
+        includeFolderIds: true,
+      );
+
+      expect(firestore.store['users/user_1/recipes/r1']!['title'], '新タイトル');
+      expect(firestore.store['users/user_1/recipes/r1']!['folderIds'], ['f2']);
+    });
   });
 }

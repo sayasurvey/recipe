@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
+import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
 import 'package:recipe_pocket/features/home/presentation/widgets/home_empty_views.dart';
 import 'package:recipe_pocket/features/home/presentation/widgets/recipe_grid_card.dart';
 import 'package:recipe_pocket/features/home/presentation/widgets/recipe_search_bar.dart';
@@ -14,6 +15,33 @@ import 'package:recipe_pocket/features/recipes/domain/recipe_search.dart';
 import 'package:recipe_pocket/features/recipes/presentation/add_recipe_sheet.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_ai_providers.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
+
+/// ホーム画面で選択可能なスマートビュー（自動グループ）種別。
+enum HomeSmartFilter {
+  all('すべて'),
+  favorite('お気に入り'),
+  uncategorized('未分類'),
+  highRated('★4以上');
+
+  const HomeSmartFilter(this.label);
+
+  final String label;
+
+  bool matches(Recipe recipe, Set<String> existingFolderIds) {
+    switch (this) {
+      case HomeSmartFilter.all:
+        return true;
+      case HomeSmartFilter.favorite:
+        return recipe.isFavorite;
+      case HomeSmartFilter.uncategorized:
+        return recipe.folderIds.every(
+          (folderId) => !existingFolderIds.contains(folderId),
+        );
+      case HomeSmartFilter.highRated:
+        return (recipe.rating ?? 0) >= 4.0;
+    }
+  }
+}
 
 /// 登録済みレシピ一覧とレシピ追加エントリーポイントを提供するホーム画面。
 ///
@@ -35,6 +63,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   final ValueNotifier<String> _searchQueryNotifier = ValueNotifier<String>('');
   final ValueNotifier<bool> _hasSearchInputNotifier = ValueNotifier<bool>(false);
   Timer? _searchDebounceTimer;
+  HomeSmartFilter _selectedFilter = HomeSmartFilter.all;
   bool _isSelectionMode = false;
   final Set<String> _selectedIds = <String>{};
   bool _isDeleting = false;
@@ -239,6 +268,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final user = ref.watch(authStateChangesProvider).value;
     final displayName = resolveUserDisplayName(user);
     final recipesAsync = ref.watch(recipesProvider);
+    final existingFolderIds = ref.watch(existingFolderIdsProvider);
     final allRecipes = recipesAsync.value ?? const <Recipe>[];
     final searchIndex = _resolveSearchIndex(allRecipes);
     final effectiveSelectedCount = _selectedIds.length;
@@ -257,6 +287,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 selectedCount: effectiveSelectedCount,
                 searchIndex: searchIndex,
                 allRecipes: allRecipes,
+                existingFolderIds: existingFolderIds,
               )
             : AppBar(
                 title: const Text('Recipe Pocket'),
@@ -301,7 +332,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             return Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
                   child: ValueListenableBuilder<bool>(
                     valueListenable: _hasSearchInputNotifier,
                     builder: (context, hasQuery, _) {
@@ -314,15 +345,72 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     },
                   ),
                 ),
+                SizedBox(
+                  height: 44,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: HomeSmartFilter.values.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, index) {
+                      final filter = HomeSmartFilter.values[index];
+                      final isSelected = _selectedFilter == filter;
+                      return ChoiceChip(
+                        label: Text(filter.label),
+                        selected: isSelected,
+                        onSelected: (_) {
+                          if (_selectedFilter != filter) {
+                            setState(() => _selectedFilter = filter);
+                          }
+                        },
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 4),
                 Expanded(
                   child: ValueListenableBuilder<String>(
                     valueListenable: _searchQueryNotifier,
                     builder: (context, searchQuery, _) {
-                      final filteredRecipes = searchIndex.filter(searchQuery);
+                      final searchedRecipes = searchIndex.filter(searchQuery);
+                      final filteredRecipes =
+                          _selectedFilter == HomeSmartFilter.all
+                          ? searchedRecipes
+                          : searchedRecipes
+                                .where(
+                                  (recipe) => _selectedFilter.matches(
+                                    recipe,
+                                    existingFolderIds,
+                                  ),
+                                )
+                                .toList(growable: false);
                       if (filteredRecipes.isEmpty) {
-                        return EmptySearchView(
-                          query: searchQuery.trim(),
-                          onClear: _clearSearch,
+                        if (searchQuery.trim().isNotEmpty) {
+                          return EmptySearchView(
+                            query: searchQuery.trim(),
+                            onClear: _clearSearch,
+                          );
+                        }
+                        return Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '「${_selectedFilter.label}」に該当するレシピはありません。',
+                                  textAlign: TextAlign.center,
+                                ),
+                                const SizedBox(height: 12),
+                                FilledButton.tonal(
+                                  onPressed: () => setState(
+                                    () => _selectedFilter = HomeSmartFilter.all,
+                                  ),
+                                  child: const Text('すべて表示'),
+                                ),
+                              ],
+                            ),
+                          ),
                         );
                       }
                       return GridView.builder(
@@ -384,8 +472,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     required int selectedCount,
     required RecipeSearchIndex searchIndex,
     required List<Recipe> allRecipes,
+    required Set<String> existingFolderIds,
   }) {
     final colorScheme = Theme.of(context).colorScheme;
+
+    List<Recipe> resolveVisibleRecipes(String searchQuery) {
+      final searched = searchIndex.filter(searchQuery);
+      if (_selectedFilter == HomeSmartFilter.all) {
+        return searched;
+      }
+      return searched
+          .where(
+            (recipe) => _selectedFilter.matches(recipe, existingFolderIds),
+          )
+          .toList(growable: false);
+    }
 
     return AppBar(
       leading: IconButton(
@@ -398,7 +499,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ValueListenableBuilder<String>(
           valueListenable: _searchQueryNotifier,
           builder: (context, searchQuery, _) {
-            final visibleRecipes = searchIndex.filter(searchQuery);
+            final visibleRecipes = resolveVisibleRecipes(searchQuery);
             final allVisibleSelected =
                 visibleRecipes.isNotEmpty &&
                 visibleRecipes.every(
@@ -433,7 +534,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             onPressed: selectedCount == 0
                 ? null
                 : () {
-                    final visibleRecipes = searchIndex.filter(
+                    final visibleRecipes = resolveVisibleRecipes(
                       _searchQueryNotifier.value,
                     );
                     _confirmAndDeleteSelected(allRecipes, visibleRecipes);

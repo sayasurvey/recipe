@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
+import 'package:recipe_pocket/features/folders/domain/folder.dart';
+import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_form_screen.dart';
@@ -25,6 +27,7 @@ class _FakeRecipeRepository extends Fake implements RecipeRepository {
   Recipe? createdRecipe;
   String? createdUid;
   Recipe? updatedRecipe;
+  bool? updatedIncludeFolderIds;
 
   @override
   Future<String> createRecipe(String uid, Recipe recipe) async {
@@ -37,14 +40,20 @@ class _FakeRecipeRepository extends Fake implements RecipeRepository {
   }
 
   @override
-  Future<void> updateRecipe(String uid, Recipe recipe) async {
+  Future<void> updateRecipe(
+    String uid,
+    Recipe recipe, {
+    bool includeFolderIds = false,
+  }) async {
     updatedRecipe = recipe;
+    updatedIncludeFolderIds = includeFolderIds;
   }
 }
 
 Widget _buildTestApp({
   required _FakeRecipeRepository repository,
   Recipe? initialRecipe,
+  List<RecipeFolder> folders = const [],
 }) {
   final router = GoRouter(
     initialLocation: initialRecipe == null ? '/recipes/new' : '/recipes/r1',
@@ -92,6 +101,7 @@ Widget _buildTestApp({
   return ProviderScope(
     overrides: [
       authStateChangesProvider.overrideWith((ref) => Stream.value(_FakeUser())),
+      foldersProvider.overrideWith((ref) => Stream.value(folders)),
       recipeRepositoryProvider.overrideWithValue(repository),
     ],
     child: MaterialApp.router(routerConfig: router),
@@ -849,5 +859,46 @@ void main() {
     expect(fakeRepository.updatedRecipe, isNotNull);
     expect(fakeRepository.updatedRecipe!.notes, '新備考');
     expect(fakeRepository.updatedRecipe!.tasteMemo, '新味のメモ');
+  });
+
+  testWidgets('編集モードでフォルダチップを変更して保存すると includeFolderIds: true で更新する', (
+    tester,
+  ) async {
+    final fakeRepository = _FakeRecipeRepository();
+    const initialRecipe = Recipe(
+      id: 'r1',
+      title: 'フォルダ更新テスト',
+      folderIds: ['f1'],
+    );
+    const folders = [
+      RecipeFolder(id: 'f1', name: '時短'),
+      RecipeFolder(id: 'f2', name: '定番'),
+    ];
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        repository: fakeRepository,
+        initialRecipe: initialRecipe,
+        folders: folders,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('詳細画面'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('定番'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('定番'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepository.updatedIncludeFolderIds, isTrue);
+    expect(fakeRepository.updatedRecipe?.folderIds, ['f1', 'f2']);
   });
 }

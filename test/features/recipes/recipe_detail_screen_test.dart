@@ -8,6 +8,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:recipe_pocket/core/router/app_router.dart';
 import 'package:recipe_pocket/features/auth/presentation/auth_providers.dart';
+import 'package:recipe_pocket/features/folders/domain/folder.dart';
+import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_storage.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
@@ -25,6 +27,16 @@ class _FakeRecipeRepository extends Fake implements RecipeRepository {
 
   final Future<void> Function(String uid, String recipeId)? onDelete;
   final List<String> deletedIds = [];
+  final List<({String recipeId, bool isFavorite})> favoriteUpdates = [];
+
+  @override
+  Future<void> updateRecipeFavorite(
+    String uid, {
+    required String recipeId,
+    required bool isFavorite,
+  }) async {
+    favoriteUpdates.add((recipeId: recipeId, isFavorite: isFavorite));
+  }
 
   @override
   Future<void> deleteRecipe(String uid, String recipeId) async {
@@ -47,7 +59,10 @@ class _FakeImageStorage extends Fake implements RecipeImageStorage {
   }
 }
 
-Recipe _sampleRecipe({String? imageStoragePath}) {
+Recipe _sampleRecipe({
+  String? imageStoragePath,
+  List<String> folderIds = const [],
+}) {
   return Recipe(
     id: 'r1',
     title: '鶏むね肉のネギ塩だれ',
@@ -58,6 +73,7 @@ Recipe _sampleRecipe({String? imageStoragePath}) {
     cookingTimeMinutes: 15,
     rating: 4.5,
     isFavorite: true,
+    folderIds: folderIds,
     ingredients: const [
       Ingredient(
         id: 'ing_1',
@@ -77,6 +93,7 @@ Widget _buildDetailTestApp({
   required AsyncValue<Recipe?> recipeState,
   _FakeRecipeRepository? repository,
   _FakeImageStorage? imageStorage,
+  List<RecipeFolder> folders = const [],
 }) {
   final fakeRepo = repository ?? _FakeRecipeRepository();
   final fakeStorage = imageStorage ?? _FakeImageStorage();
@@ -106,6 +123,12 @@ Widget _buildDetailTestApp({
           body: Center(child: Text('編集画面:${state.pathParameters['id']}')),
         ),
       ),
+      GoRoute(
+        path: AppRoutes.folderRecipes,
+        builder: (context, state) => Scaffold(
+          body: Center(child: Text('フォルダ画面:${state.pathParameters['id']}')),
+        ),
+      ),
     ],
   );
 
@@ -113,6 +136,7 @@ Widget _buildDetailTestApp({
     retry: (_, _) => null,
     overrides: [
       authStateChangesProvider.overrideWith((ref) => Stream.value(_FakeUser())),
+      foldersProvider.overrideWith((ref) => Stream.value(folders)),
       recipeRepositoryProvider.overrideWithValue(fakeRepo),
       recipeImageStorageProvider.overrideWithValue(fakeStorage),
       recipeByIdProvider('r1').overrideWith(
@@ -309,5 +333,51 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('ハートアイコンタップでお気に入りを切り替えられる', (tester) async {
+    final fakeRepo = _FakeRecipeRepository();
+    await tester.pumpWidget(
+      _buildDetailTestApp(
+        recipeState: AsyncData(_sampleRecipe()),
+        repository: fakeRepo,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('お気に入り解除'));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepo.favoriteUpdates, [(recipeId: 'r1', isFavorite: false)]);
+  });
+
+  testWidgets('所属フォルダチップ表示とタップ遷移ができ、フォルダ追加・編集ボタンは表示されない', (tester) async {
+    await tester.pumpWidget(
+      _buildDetailTestApp(
+        recipeState: AsyncData(_sampleRecipe(folderIds: ['f1'])),
+        folders: const [RecipeFolder(id: 'f1', name: '平日15分')],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('平日15分'), findsOneWidget);
+    expect(find.text('フォルダに追加'), findsNothing);
+    expect(find.text('フォルダ編集'), findsNothing);
+
+    await tester.tap(find.text('平日15分'));
+    await tester.pumpAndSettle();
+    expect(find.text('フォルダ画面:f1'), findsOneWidget);
+  });
+
+  testWidgets('フォルダ未所属時にフォルダ追加ボタンが表示されない', (tester) async {
+    await tester.pumpWidget(
+      _buildDetailTestApp(
+        recipeState: AsyncData(_sampleRecipe()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('フォルダに追加'), findsNothing);
+    expect(find.text('フォルダ編集'), findsNothing);
   });
 }

@@ -1,7 +1,12 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:recipe_pocket/features/folders/domain/folder.dart';
+import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
 import 'package:recipe_pocket/features/home/presentation/home_screen.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_form_draft.dart';
+import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
 
 void main() {
   group('HomeSmartFilter', () {
@@ -117,5 +122,54 @@ void main() {
       draft.addFolderId('overflow_2');
       expect(draft.folderIdsNotifier.value.length, Recipe.maxFolderIds);
     });
+  });
+
+  testWidgets('HomeScreen のスマートフィルターチップで表示レシピを絞り込める', (tester) async {
+    const folders = [RecipeFolder(id: 'f1', name: '時短')];
+    const recipes = [
+      Recipe(
+        id: 'r1',
+        title: 'お気に入りレシピ',
+        isFavorite: true,
+        rating: 3.0,
+        folderIds: ['f1'],
+      ),
+      Recipe(
+        id: 'r2',
+        title: '未分類レシピ',
+        rating: 4.5,
+        folderIds: [],
+      ),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        retry: (_, _) => null,
+        overrides: [
+          foldersProvider.overrideWith((ref) => Stream.value(folders)),
+          recipesProvider.overrideWith((ref) => Stream.value(recipes)),
+        ],
+        child: const MaterialApp(home: HomeScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('お気に入りレシピ'), findsOneWidget);
+    expect(find.text('未分類レシピ'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'お気に入り'));
+    await tester.pumpAndSettle();
+    expect(find.text('お気に入りレシピ'), findsOneWidget);
+    expect(find.text('未分類レシピ'), findsNothing);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, '未分類'));
+    await tester.pumpAndSettle();
+    expect(find.text('お気に入りレシピ'), findsNothing);
+    expect(find.text('未分類レシピ'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, '★4以上'));
+    await tester.pumpAndSettle();
+    expect(find.text('お気に入りレシピ'), findsNothing);
+    expect(find.text('未分類レシピ'), findsOneWidget);
   });
 }

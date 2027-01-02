@@ -32,6 +32,7 @@ class _FolderAssignSheet extends ConsumerStatefulWidget {
 
 class _FolderAssignSheetState extends ConsumerState<_FolderAssignSheet> {
   late final Set<String> _selectedFolderIds;
+  final Set<String> _justCreatedFolderIds = <String>{};
   bool _isSaving = false;
 
   @override
@@ -45,7 +46,10 @@ class _FolderAssignSheetState extends ConsumerState<_FolderAssignSheet> {
     if (!mounted || createdId == null) {
       return;
     }
-    setState(() => _selectedFolderIds.add(createdId));
+    setState(() {
+      _justCreatedFolderIds.add(createdId);
+      _selectedFolderIds.add(createdId);
+    });
   }
 
   Future<void> _save() async {
@@ -59,7 +63,11 @@ class _FolderAssignSheetState extends ConsumerState<_FolderAssignSheet> {
     }
     setState(() => _isSaving = true);
     try {
-      final nextIds = filterExistingFolderIds(_selectedFolderIds, folders);
+      final nextIds = filterExistingFolderIds(
+        _selectedFolderIds,
+        folders,
+        preserveIds: _justCreatedFolderIds,
+      );
 
       final success = await ref
           .read(folderControllerProvider.notifier)

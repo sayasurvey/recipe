@@ -189,6 +189,14 @@ class _FakeWriteBatch extends Fake implements WriteBatch {
   }
 
   @override
+  void delete(DocumentReference document) {
+    _ops.add(() {
+      final ref = document as _FakeDocRef;
+      ref._store.remove(ref.path);
+    });
+  }
+
+  @override
   Future<void> commit() async {
     for (final op in _ops) {
       op();
@@ -317,7 +325,7 @@ void main() {
       expect(store['users/u1/folders/f_501']!['sortOrder'], 501);
     });
 
-    test('deleteFolder は関連レシピから folderId を除去するバッチを実行してからフォルダを削除する', () async {
+    test('deleteFolder は関連レシピ499件以下なら1バッチでアトミックに参照解除とフォルダ削除を行う', () async {
       final store = <String, Map<String, dynamic>>{
         'users/u1/folders/f1': {'id': 'f1', 'name': '削除対象'},
         'users/u1/recipes/r1': {'id': 'r1', 'folderIds': ['f1', 'f2']},
@@ -329,7 +337,8 @@ void main() {
       await repo.deleteFolder('u1', 'f1');
 
       expect(store.containsKey('users/u1/folders/f1'), isFalse);
-      expect(firestore.committedBatchSizes, [1]);
+      // 関連レシピ1件更新 + フォルダ本体1件削除 = 同一バッチで2操作
+      expect(firestore.committedBatchSizes, [2]);
       expect(store['users/u1/recipes/r1']!['folderIds'], isA<FieldValue>());
       expect(store['users/u1/recipes/r1']!['updatedAt'], isA<FieldValue>());
       expect(store['users/u1/recipes/r2']!['folderIds'], ['f2']);
@@ -372,12 +381,21 @@ void main() {
       );
     });
 
-    test('reorderFolders は空リストで何もしない・不正IDを拒否する', () async {
-      final firestore = _FakeFirestore();
+    test('reorderFolders は空リストで何もしない・重複ID排除・不正ID拒否を行う', () async {
+      final store = <String, Map<String, dynamic>>{
+        'users/u1/folders/f1': {'id': 'f1', 'sortOrder': 10},
+        'users/u1/folders/f2': {'id': 'f2', 'sortOrder': 20},
+      };
+      final firestore = _FakeFirestore(store: store);
       final repo = FolderRepository(firestore: firestore);
 
       await repo.reorderFolders('u1', const []);
       expect(firestore.committedBatchSizes, isEmpty);
+
+      await repo.reorderFolders('u1', const ['f2', 'f1', 'f2']);
+      expect(firestore.committedBatchSizes, [2]);
+      expect(store['users/u1/folders/f2']!['sortOrder'], 0);
+      expect(store['users/u1/folders/f1']!['sortOrder'], 1);
 
       await expectLater(
         repo.reorderFolders('u1', const ['f1', 'bad/id']),

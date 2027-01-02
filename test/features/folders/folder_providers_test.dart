@@ -256,6 +256,14 @@ void main() {
         filterExistingFolderIds(['f1', 'deleted', 'f2'], folders),
         ['f1', 'f2'],
       );
+      expect(
+        filterExistingFolderIds(
+          ['f1', 'just_created', 'deleted'],
+          folders,
+          preserveIds: const ['just_created'],
+        ),
+        ['f1', 'just_created'],
+      );
 
       final container = ProviderContainer(
         overrides: [
@@ -270,6 +278,14 @@ void main() {
 
       expect(
         container.read(folderRecipesProvider('f1')).map((r) => r.id).toList(),
+        ['r1'],
+      );
+      expect(
+        container
+            .read(folderRecipesSearchIndexProvider('f1'))
+            .filter('おやこ')
+            .map((r) => r.id)
+            .toList(),
         ['r1'],
       );
       expect(container.read(folderStatsByIdProvider('f1')).recipeCount, 1);

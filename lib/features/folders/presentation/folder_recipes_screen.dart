@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,8 +13,6 @@ import 'package:recipe_pocket/features/folders/presentation/widgets/folder_form_
 import 'package:recipe_pocket/features/home/presentation/widgets/home_empty_views.dart';
 import 'package:recipe_pocket/features/home/presentation/widgets/recipe_grid_card.dart';
 import 'package:recipe_pocket/features/home/presentation/widgets/recipe_search_bar.dart';
-import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
-import 'package:recipe_pocket/features/recipes/domain/recipe_search.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
 
 /// 指定されたフォルダに所属するレシピ一覧画面。
@@ -34,8 +31,6 @@ class _FolderRecipesScreenState extends ConsumerState<FolderRecipesScreen> {
   final ValueNotifier<String> _searchQueryNotifier = ValueNotifier<String>('');
   final ValueNotifier<bool> _hasSearchInputNotifier = ValueNotifier<bool>(false);
   Timer? _searchDebounceTimer;
-  List<Recipe>? _cachedFolderRecipes;
-  RecipeSearchIndex? _cachedSearchIndex;
   bool _isDeleting = false;
 
   @override
@@ -45,20 +40,6 @@ class _FolderRecipesScreenState extends ConsumerState<FolderRecipesScreen> {
     _searchQueryNotifier.dispose();
     _hasSearchInputNotifier.dispose();
     super.dispose();
-  }
-
-  RecipeSearchIndex _resolveSearchIndex(List<Recipe> folderRecipes) {
-    final cachedRecipes = _cachedFolderRecipes;
-    final cachedIndex = _cachedSearchIndex;
-    if (cachedRecipes != null &&
-        cachedIndex != null &&
-        listEquals(cachedRecipes, folderRecipes)) {
-      return cachedIndex;
-    }
-    final nextIndex = RecipeSearchIndex.fromRecipes(folderRecipes);
-    _cachedFolderRecipes = folderRecipes;
-    _cachedSearchIndex = nextIndex;
-    return nextIndex;
   }
 
   void _onSearchChanged(String value) {
@@ -152,7 +133,23 @@ class _FolderRecipesScreenState extends ConsumerState<FolderRecipesScreen> {
       ),
       error: (_, _) => Scaffold(
         appBar: AppBar(title: const Text('フォルダ')),
-        body: const Center(child: Text('フォルダの読み込みに失敗しました。')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('フォルダの読み込みに失敗しました。'),
+                const SizedBox(height: 12),
+                FilledButton.tonal(
+                  onPressed: () =>
+                      ref.invalidate(folderByIdProvider(widget.folderId)),
+                  child: const Text('再読み込み'),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
       data: (folder) {
         if (folder == null) {
@@ -205,7 +202,22 @@ class _FolderRecipesScreenState extends ConsumerState<FolderRecipesScreen> {
           ),
           body: recipesAsync.when(
             loading: () => const Center(child: CircularProgressIndicator()),
-            error: (_, _) => const Center(child: Text('レシピ一覧の読み込みに失敗しました。')),
+            error: (_, _) => Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('レシピ一覧の読み込みに失敗しました。'),
+                    const SizedBox(height: 12),
+                    FilledButton.tonal(
+                      onPressed: () => ref.invalidate(recipesProvider),
+                      child: const Text('再読み込み'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
             data: (_) {
               if (folderRecipes.isEmpty) {
                 return Center(
@@ -251,7 +263,9 @@ class _FolderRecipesScreenState extends ConsumerState<FolderRecipesScreen> {
                 );
               }
 
-              final searchIndex = _resolveSearchIndex(folderRecipes);
+              final searchIndex = ref.watch(
+                folderRecipesSearchIndexProvider(folder.id),
+              );
 
               return Column(
                 children: [

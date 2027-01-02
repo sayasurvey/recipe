@@ -11,6 +11,7 @@ import 'package:recipe_pocket/features/folders/domain/folder.dart';
 import 'package:recipe_pocket/features/folders/presentation/folder_providers.dart';
 import 'package:recipe_pocket/features/folders/presentation/folder_recipes_screen.dart';
 import 'package:recipe_pocket/features/folders/presentation/folders_screen.dart';
+import 'package:recipe_pocket/features/folders/presentation/widgets/folder_action_menu.dart';
 import 'package:recipe_pocket/features/folders/presentation/widgets/folder_assign_sheet.dart';
 import 'package:recipe_pocket/features/folders/presentation/widgets/folder_form_sheet.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
@@ -345,6 +346,7 @@ void main() {
         child: Consumer(
           builder: (context, ref, _) {
             ref.watch(authStateChangesProvider);
+            ref.watch(foldersProvider);
             return MaterialApp(
               home: Scaffold(
                 body: Builder(
@@ -428,6 +430,7 @@ void main() {
         child: Consumer(
           builder: (context, ref, _) {
             ref.watch(authStateChangesProvider);
+            ref.watch(foldersProvider);
             return MaterialApp(
               home: Scaffold(
                 body: Builder(
@@ -481,5 +484,136 @@ void main() {
     await tester.pumpAndSettle();
     expect(updated?.id, 'f1');
     expect(updated?.name, '新名');
+  });
+
+  testWidgets('FoldersScreen でエラー表示と再読み込みボタンが機能する', (tester) async {
+    var shouldFail = true;
+    await tester.pumpWidget(
+      ProviderScope(
+        retry: (_, _) => null,
+        overrides: [
+          authStateChangesProvider.overrideWith(
+            (ref) => Stream.value(_FakeUser()),
+          ),
+          foldersProvider.overrideWith((ref) {
+            if (shouldFail) {
+              return Stream.error(Exception('load error'));
+            }
+            return Stream.value(const [RecipeFolder(id: 'f1', name: '回復後')]);
+          }),
+          recipesProvider.overrideWith((ref) => Stream.value(const [])),
+        ],
+        child: Consumer(
+          builder: (context, ref, _) {
+            ref.watch(authStateChangesProvider);
+            return const MaterialApp(home: FoldersScreen());
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('フォルダ一覧の読み込みに失敗しました。'), findsOneWidget);
+    shouldFail = false;
+    await tester.tap(find.widgetWithText(FilledButton, '再読み込み'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('回復後'), findsOneWidget);
+  });
+
+  testWidgets('FolderRecipesScreen でフォルダ不存在を表示する', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        retry: (_, _) => null,
+        overrides: [
+          authStateChangesProvider.overrideWith(
+            (ref) => Stream.value(_FakeUser()),
+          ),
+          folderByIdProvider('missing').overrideWith(
+            (ref) => Stream.value(null),
+          ),
+          recipesProvider.overrideWith((ref) => Stream.value(const [])),
+        ],
+        child: const MaterialApp(
+          home: FolderRecipesScreen(folderId: 'missing'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('フォルダが見つかりませんでした。'), findsOneWidget);
+  });
+
+  testWidgets('FolderRecipesScreen でレシピ0件の空表示ができる', (tester) async {
+    await tester.pumpWidget(
+      _buildTestApp(
+        folders: const [RecipeFolder(id: 'empty', name: '空フォルダ')],
+        recipes: const [],
+        initialLocation: AppRoutes.folderRecipesPath('empty'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('このフォルダにはまだレシピがありません'), findsOneWidget);
+  });
+
+  testWidgets('FolderRecipesScreen でエラー表示と再読み込みが機能する', (tester) async {
+    var shouldFail = true;
+    await tester.pumpWidget(
+      ProviderScope(
+        retry: (_, _) => null,
+        overrides: [
+          authStateChangesProvider.overrideWith(
+            (ref) => Stream.value(_FakeUser()),
+          ),
+          folderByIdProvider('f_err').overrideWith((ref) {
+            if (shouldFail) {
+              return Stream.error(Exception('folder error'));
+            }
+            return Stream.value(
+              const RecipeFolder(id: 'f_err', name: '復旧フォルダ'),
+            );
+          }),
+          recipesProvider.overrideWith((ref) => Stream.value(const [])),
+        ],
+        child: const MaterialApp(
+          home: FolderRecipesScreen(folderId: 'f_err'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('フォルダの読み込みに失敗しました。'), findsOneWidget);
+
+    shouldFail = false;
+    await tester.tap(find.widgetWithText(FilledButton, '再読み込み'));
+    await tester.pumpAndSettle();
+    expect(find.text('復旧フォルダ'), findsOneWidget);
+  });
+
+  testWidgets('FolderRecipesScreen で削除実行後に一覧へ戻る', (tester) async {
+    String? deletedId;
+    const folder = RecipeFolder(id: 'f1', name: '削除するフォルダ');
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        folders: const [folder],
+        recipes: const [],
+        initialLocation: AppRoutes.folderRecipesPath('f1'),
+        folderRepository: _FakeFolderRepository(
+          onDeleteFolder: (_, id) async {
+            deletedId = id;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(PopupMenuButton<FolderAction>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('フォルダを削除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '削除'));
+    await tester.pumpAndSettle();
+
+    expect(deletedId, 'f1');
+    expect(find.text('フォルダ'), findsOneWidget);
   });
 }

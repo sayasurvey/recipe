@@ -121,7 +121,8 @@ class FolderRepository {
     if (orderedFolderIds.isEmpty) {
       return;
     }
-    for (final folderId in orderedFolderIds) {
+    final uniqueOrderedIds = orderedFolderIds.toSet().toList(growable: false);
+    for (final folderId in uniqueOrderedIds) {
       if (!RecipeRepository.isValidDocumentId(folderId)) {
         throw const FolderFailure('並び替え対象のフォルダが見つかりません。');
       }
@@ -129,13 +130,13 @@ class FolderRepository {
 
     try {
       final collection = _foldersCollection(uid);
-      for (var i = 0; i < orderedFolderIds.length; i += maxBatchSize) {
-        final end = (i + maxBatchSize < orderedFolderIds.length)
+      for (var i = 0; i < uniqueOrderedIds.length; i += maxBatchSize) {
+        final end = (i + maxBatchSize < uniqueOrderedIds.length)
             ? i + maxBatchSize
-            : orderedFolderIds.length;
+            : uniqueOrderedIds.length;
         final batch = _firestore.batch();
         for (var j = i; j < end; j++) {
-          batch.update(collection.doc(orderedFolderIds[j]), {
+          batch.update(collection.doc(uniqueOrderedIds[j]), {
             'sortOrder': j,
             'updatedAt': FieldValue.serverTimestamp(),
           });
@@ -165,8 +166,23 @@ class FolderRepository {
           .where('folderIds', arrayContains: folderId)
           .get();
       final linkedDocs = linkedSnapshot.docs;
+      final folderRef = _foldersCollection(uid).doc(folderId);
 
-      // まず該当レシピの folderIds から削除対象IDを除去する（500件上限対応で分割実行）
+      // 関連レシピ更新＋フォルダ削除が1バッチ（500件上限）に収まる場合はアトミックに実行する
+      if (linkedDocs.length < maxBatchSize) {
+        final batch = _firestore.batch();
+        for (final doc in linkedDocs) {
+          batch.update(doc.reference, {
+            'folderIds': FieldValue.arrayRemove([folderId]),
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+        batch.delete(folderRef);
+        await batch.commit();
+        return;
+      }
+
+      // 500件以上の場合のみ分割実行し、全参照解除が完了してからフォルダ本体を削除する
       for (var i = 0; i < linkedDocs.length; i += maxBatchSize) {
         final end = (i + maxBatchSize < linkedDocs.length)
             ? i + maxBatchSize
@@ -181,8 +197,7 @@ class FolderRepository {
         await batch.commit();
       }
 
-      // レシピ側の参照解除が完了してからフォルダ本体を削除する
-      await _foldersCollection(uid).doc(folderId).delete();
+      await folderRef.delete();
     } on FirebaseException catch (e) {
       throw _mapFirebaseException(e, fallback: 'フォルダの削除に失敗しました。');
     } catch (_) {

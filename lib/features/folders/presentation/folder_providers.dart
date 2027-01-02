@@ -7,6 +7,7 @@ import 'package:recipe_pocket/features/folders/domain/folder.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_image_utils.dart';
 import 'package:recipe_pocket/features/recipes/data/recipe_repository.dart';
 import 'package:recipe_pocket/features/recipes/domain/recipe.dart';
+import 'package:recipe_pocket/features/recipes/domain/recipe_search.dart';
 import 'package:recipe_pocket/features/recipes/presentation/recipe_providers.dart';
 
 /// [FolderRepository] のシングルトン Provider。
@@ -43,12 +44,13 @@ final existingFolderIdsProvider = Provider<Set<String>>((ref) {
   return Set<String>.unmodifiable(folders.map((f) => f.id));
 });
 
-/// 選択されたフォルダIDのうち、現存するフォルダに含まれるものだけを抽出する共通ヘルパー。
+/// 選択されたフォルダIDのうち、現存するフォルダに含まれるもの（および [preserveIds]）だけを抽出する共通ヘルパー。
 List<String> filterExistingFolderIds(
   Iterable<String> selectedFolderIds,
-  Iterable<RecipeFolder> existingFolders,
-) {
-  final validIds = existingFolders.map((f) => f.id).toSet();
+  Iterable<RecipeFolder> existingFolders, {
+  Iterable<String> preserveIds = const [],
+}) {
+  final validIds = existingFolders.map((f) => f.id).toSet()..addAll(preserveIds);
   return selectedFolderIds.where(validIds.contains).toList(growable: false);
 }
 
@@ -62,6 +64,13 @@ final folderRecipesProvider = Provider.autoDispose
       return List<Recipe>.unmodifiable(
         recipes.where((recipe) => recipe.folderIds.contains(folderId)),
       );
+    });
+
+/// 指定されたフォルダ内の検索インデックスをメモ化して返す Provider。
+final folderRecipesSearchIndexProvider = Provider.autoDispose
+    .family<RecipeSearchIndex, String>((ref, folderId) {
+      final folderRecipes = ref.watch(folderRecipesProvider(folderId));
+      return RecipeSearchIndex.fromRecipes(folderRecipes);
     });
 
 /// フォルダごとのレシピ件数・カバーサムネイル画像URLをまとめた表示用集計モデル。
@@ -159,8 +168,12 @@ class FolderController extends Notifier<AsyncValue<void>> {
     required String colorHex,
   }) {
     return _runAction<String>((uid) async {
+      final loadedFolders = ref.read(foldersProvider).value;
       final currentFolders =
-          ref.read(foldersProvider).value ?? const <RecipeFolder>[];
+          loadedFolders ?? await ref.read(foldersProvider.future);
+      if (currentFolders == null) {
+        throw const FolderFailure('フォルダ一覧を読み込めませんでした。時間をおいて再試行してください。');
+      }
       if (currentFolders.length >= RecipeFolder.maxFolders) {
         throw const FolderFailure(
           'フォルダは最大${RecipeFolder.maxFolders}件まで作成できます。',

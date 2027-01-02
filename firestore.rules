@@ -225,7 +225,9 @@ service cloud.firestore {
                 || isNullableString(data.steps[0].note, 1000)))));
     }
 
-    // Firestore Security Rules は汎用ループを持たないため、配列サイズ上限と先頭要素の型・文字数を検証する。
+    // Firestore Security Rules は汎用ループを持たないため、配列サイズ上限（50件）と
+    // 先頭要素 [0] の型・文字数のみを検証している。
+    // NOTE: 2要素目以降の厳格な検証が必要な場合は Cloud Functions 経由の書き込みへ移行すること。
     function isValidRecipeFolderIds(data) {
       return !('folderIds' in data)
         || (data.folderIds is list
@@ -398,8 +400,10 @@ service cloud.firestore {
 
       match /folders/{folderId} {
         allow read, delete: if isOwner(uid);
+        // NOTE: コレクション件数上限（RecipeFolder.maxFolders = 100）はルール単体では
+        // 厳密に検証できないため、クライアント側制御に加えて厳格化時は Cloud Functions 経由へ移行すること。
         allow create: if isOwner(uid)
-          && request.resource.data.keys().hasAll(['name', 'createdAt', 'updatedAt'])
+          && request.resource.data.keys().hasAll(['name', 'sortOrder', 'createdAt', 'updatedAt'])
           && isValidFolderFields(request.resource.data)
           && (!('id' in request.resource.data)
             || request.resource.data.id == folderId)

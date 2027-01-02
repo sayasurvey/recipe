@@ -337,6 +337,18 @@ describe('Firestore Security Rules', () => {
           }),
         ),
       );
+      // folderIds 先頭要素の不正値（空文字・129文字・非string）
+      for (const badFirstFolderId of ['', 'f'.repeat(129), 123, null]) {
+        await assertFails(
+          setDoc(
+            doc(db, 'users/alice/recipes/fld_bad_item'),
+            validRecipeData({
+              id: 'fld_bad_item',
+              folderIds: [badFirstFolderId],
+            }),
+          ),
+        );
+      }
     });
   });
 
@@ -956,7 +968,12 @@ describe('Firestore Security Rules', () => {
         );
       }
 
-      // sortOrder 負値・小数・文字列・null
+      // sortOrder 欠落・負値・小数・文字列・null
+      const noSortOrder = validFolderData();
+      delete noSortOrder.sortOrder;
+      await assertFails(
+        setDoc(doc(db, 'users/alice/folders/f1'), noSortOrder),
+      );
       for (const badOrder of [-1, 1.5, '0', null]) {
         await assertFails(
           setDoc(

@@ -44,6 +44,7 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _scrollController = ScrollController();
   late final RecipeFormDraft _draft;
+  final Set<String> _justCreatedFolderIds = <String>{};
   bool _allowPopWithoutConfirm = false;
 
   @override
@@ -176,6 +177,7 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
               folderIds: filterExistingFolderIds(
                 _draft.folderIdsNotifier.value,
                 loadedFolders,
+                preserveIds: _justCreatedFolderIds,
               ),
             )
           : recipe;
@@ -197,6 +199,7 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
               folderIds: filterExistingFolderIds(
                 recipe.folderIds,
                 loadedFolders,
+                preserveIds: _justCreatedFolderIds,
               ),
             );
       final createdId = await controller.createRecipe(sanitizedRecipe);
@@ -455,7 +458,10 @@ class _RecipeFormScreenState extends ConsumerState<RecipeFormScreen> {
                     _RecipeFoldersSection(
                       folderIdsListenable: _draft.folderIdsNotifier,
                       onToggleFolder: _draft.toggleFolder,
-                      onFolderCreated: _draft.addFolderId,
+                      onFolderCreated: (createdId) {
+                        _justCreatedFolderIds.add(createdId);
+                        _draft.addFolderId(createdId);
+                      },
                     ),
                     const SizedBox(height: 24),
                     Consumer(
@@ -536,7 +542,7 @@ class _RecipeFoldersSection extends ConsumerWidget {
                 TextButton.icon(
                   onPressed: () async {
                     final createdId = await showFolderFormSheet(context);
-                    if (createdId != null) {
+                    if (createdId != null && context.mounted) {
                       onFolderCreated(createdId);
                     }
                   },
